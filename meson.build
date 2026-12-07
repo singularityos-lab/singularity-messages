@@ -7,7 +7,7 @@ i18n = import('i18n')
 add_project_arguments('-DGETTEXT_PACKAGE="singularity-messages"', language: 'c')
 subdir('po')
 
-gtk_dep    = dependency('gtk4')
+gtk_dep    = dependency('sit-1')
 gee_dep    = dependency('gee-0.8')
 gio_dep    = dependency('gio-2.0')
 soup_dep   = dependency('libsoup-3.0')

@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Singularity.Messaging;
 
 namespace Singularity.Apps.Messages {
@@ -317,11 +317,11 @@ namespace Singularity.Apps.Messages {
             }
         }
 
-        public string window_kind (Gtk.Window window) {
+        public string window_kind (Sit.Window window) {
             return (window is MessagesWindow) ? "messages" : "";
         }
 
-        public Variant save_window (Gtk.Window window) {
+        public Variant save_window (Sit.Window window) {
             return ((MessagesWindow) window).save_migration ();
         }
 
@@ -335,7 +335,7 @@ namespace Singularity.Apps.Messages {
             return all;
         }
 
-        public async Gtk.Window? rebuild_window (string kind, Variant data) throws Error {
+        public async Sit.Window? rebuild_window (string kind, Variant data) throws Error {
             if (kind != "messages") return null;
             MessagesWindow[] stale = {};
             foreach (var existing in get_windows ()) {
