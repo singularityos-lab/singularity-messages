@@ -271,7 +271,7 @@ namespace Singularity.Apps.Messages {
             var source = new UploadSource (file, 0, info.get_size ());
             string type = ContentType.get_mime_type (info.get_content_type () ?? "application/octet-stream") ?? "application/octet-stream";
             var put = yield rest.http.send_file ("PUT", folder + "/" + esc (target), type, source, null, true, null, cancel);
-            if (!put.ok) throw new MessagingError.PROTOCOL (_("The file could not be uploaded (HTTP %u)").printf (put.status));
+            if (!put.ok) throw new MessagingError.PROTOCOL (_("Upload failed (HTTP %u)").printf (put.status));
             var f = new HashTable<string, string> (str_hash, str_equal);
             f["shareType"] = "10";
             f["shareWith"] = conversation;
