@@ -138,7 +138,7 @@ namespace Singularity.Apps.Messages {
             string? id = yield engine.start (ch, peer);
             sensitive = true;
             if (id == null) {
-                hint.label = _("Could not start the conversation.");
+                hint.label = _("Can't start the conversation.");
                 return;
             }
             started (ch, id);

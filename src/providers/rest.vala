@@ -82,10 +82,10 @@ namespace Singularity.Apps.Messages {
             switch (reply.status) {
                 case 401:
                 case 403:
-                    return new MessagingError.AUTH (_("The service refused the request. Check the account in Settings."));
+                    return new MessagingError.AUTH (_("Request refused. Check the account in Settings."));
                 case 404:
                 case 410:
-                    return new MessagingError.NOT_FOUND (_("The conversation or message no longer exists"));
+                    return new MessagingError.NOT_FOUND (_("Conversation or message deleted"));
                 default:
                     return new MessagingError.PROTOCOL (_("The service answered HTTP %u").printf (reply.status));
             }

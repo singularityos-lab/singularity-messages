@@ -80,7 +80,7 @@ namespace Singularity.Apps.Messages {
                     add_candidate (new GroupMember (GroupsChannel.NEARBY, p.id, p.name), _("Nearby Computers"));
                 }
             }
-            if (candidates.size == 0) hint.label = _("Start a conversation first: groups are made of the people and integrations you already write to.");
+            if (candidates.size == 0) hint.label = _("Groups use existing conversations. Start one first.");
         }
 
         private void add_candidate (GroupMember member, string detail) {
@@ -103,7 +103,7 @@ namespace Singularity.Apps.Messages {
         private void create () {
             var groups = GroupsProvider.instance;
             if (groups == null) {
-                hint.label = _("Groups are not ready yet, try again in a moment.");
+                hint.label = _("Groups are still loading. Try again in a moment.");
                 return;
             }
             var members = new Gee.ArrayList<GroupMember> ();

@@ -219,7 +219,7 @@ namespace Singularity.Apps.Messages {
                 if (map != null && map.unset (conversation)) store.save_conversations (ch.id, map.values);
                 conversations_changed ();
             } catch (Error e) {
-                problem (ch.id, _("Could not delete the chat: %s").printf (e.message));
+                problem (ch.id, _("Can't delete the chat: %s").printf (e.message));
             }
         }
 
@@ -686,7 +686,7 @@ namespace Singularity.Apps.Messages {
                 merge (ch, conversation, batch, false);
                 if (ch.realtime != Realtime.PUSH) yield fetch_new (ch, conversation, false);
             } catch (Error e) {
-                problem (ch.id, _("Could not send %s: %s").printf (file.get_basename (), e.message));
+                problem (ch.id, _("Can't send %s: %s").printf (file.get_basename (), e.message));
             }
         }
 
@@ -704,7 +704,7 @@ namespace Singularity.Apps.Messages {
                 merge (ch, conversation, batch, false);
                 if (ch.realtime != Realtime.PUSH) yield fetch_new (ch, conversation, false);
             } catch (Error e) {
-                problem (ch.id, _("Could not send the images: %s").printf (e.message));
+                problem (ch.id, _("Can't send the images: %s").printf (e.message));
             }
         }
 

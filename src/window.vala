@@ -118,8 +118,8 @@ namespace Singularity.Apps.Messages {
             var welcome = new WelcomePage ();
             welcome.app_icon_name = "dev.sinty.messages";
             welcome.title = _("Messages");
-            welcome.subtitle = _("Your chats from Nextcloud Talk, Google Chat, Microsoft Teams, your phone and nearby computers, all in one place.");
-            welcome.add_action ("folder-remote", _("Connect an Online Account"), _("Accounts added in Settings bring their chats here by themselves"), () => app.open_accounts ());
+            welcome.subtitle = _("Chats from Nextcloud Talk, Google Chat, Microsoft Teams, your phone and nearby computers.");
+            welcome.add_action ("folder-remote", _("Connect an Online Account"), _("Chats from accounts in Settings load automatically"), () => app.open_accounts ());
             welcome.add_action ("phone", _("Pair a Phone"), _("Read and send text messages from your phone with Nearby"), () => NearbyClient.open_app ());
             return welcome;
         }
@@ -172,7 +172,7 @@ namespace Singularity.Apps.Messages {
             var none = new StatusPage ();
             none.icon_name = "dev.sinty.messages";
             none.title = _("No Conversation Selected");
-            none.description = _("Pick a conversation on the left, or start a new one.");
+            none.description = _("No conversation selected.");
             var start_btn = new Button.with_label (_("New Conversation"));
             start_btn.add_css_class ("pill");
             start_btn.add_css_class ("suggested-action");
@@ -495,7 +495,7 @@ namespace Singularity.Apps.Messages {
                     list_empty.description = _("There are no unread conversations.");
                 } else {
                     list_empty.title = _("No Conversations Yet");
-                    list_empty.description = _("Conversations appear here as soon as your accounts load them.");
+                    list_empty.description = _("No conversations yet.");
                 }
             } else {
                 list_stack.visible_child_name = "list";
@@ -720,7 +720,7 @@ namespace Singularity.Apps.Messages {
         }
 
         private void confirm_delete (Entry e) {
-            string detail = (e.channel is TeamsChannel) ? _("The chat is hidden from your list. It comes back if someone writes in it again.") : _("You leave the conversation and it is removed from your list.");
+            string detail = (e.channel is TeamsChannel) ? _("Hides the chat until a new message arrives.") : _("Leaves the conversation and removes it from the list.");
             var dialog = new ConfirmDialog (app, _("Delete “%s”?").printf (e.conversation.title), "user-trash-symbolic", detail, _("Delete"), ConfirmDialog.ActionStyle.DESTRUCTIVE);
             dialog.transient_for = this;
             dialog.modal = true;
