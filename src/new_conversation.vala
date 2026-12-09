@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Singularity.Messaging;
 using Singularity.Widgets;
 
@@ -8,7 +8,7 @@ namespace Singularity.Apps.Messages {
         private Engine engine;
         private Gee.ArrayList<Channel> choices = new Gee.ArrayList<Channel> ();
         private ChoiceButton service;
-        private Gtk.SearchEntry search;
+        private Sit.SearchEntry search;
         private ListBox results;
         private Label hint;
         private Cancellable? cancel = null;
@@ -16,14 +16,14 @@ namespace Singularity.Apps.Messages {
 
         public signal void started (Channel channel, string conversation);
 
-        public NewConversationDialog (Gtk.Application app, Gtk.Window parent, Engine engine, string query = "") {
+        public NewConversationDialog (Sit.Application app, Sit.Window parent, Engine engine, string query = "") {
             base (app, true);
             this.engine = engine;
             transient_for = parent;
             set_title (_("New Conversation"));
             set_default_size (460, 520);
 
-            var names = new Gtk.StringList (null);
+            var names = new Sit.StringList (null);
             foreach (var ch in engine.get_channels ()) {
                 if (!ch.supports (Features.NEW_CONVERSATION)) continue;
                 choices.add (ch);
@@ -44,7 +44,7 @@ namespace Singularity.Apps.Messages {
             group.add_row (service_row);
             box.append (group);
 
-            search = new Gtk.SearchEntry ();
+            search = new Sit.SearchEntry ();
             search.placeholder_text = _("Name, address or phone number");
             search.text = query;
             box.append (search);

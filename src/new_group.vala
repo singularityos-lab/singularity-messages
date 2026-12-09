@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Singularity.Messaging;
 using Singularity.Widgets;
 
@@ -15,7 +15,7 @@ namespace Singularity.Apps.Messages {
 
         public signal void started (Channel channel, string conversation);
 
-        public NewGroupDialog (Gtk.Application app, Gtk.Window parent, Engine engine) {
+        public NewGroupDialog (Sit.Application app, Sit.Window parent, Engine engine) {
             base (app, true);
             this.engine = engine;
             transient_for = parent;
