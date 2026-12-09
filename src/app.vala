@@ -117,7 +117,7 @@ namespace Singularity.Apps.Messages {
             MessagesIntents.install (this);
             var provider = new CssProvider ();
             provider.load_from_string (CSS);
-            StyleContext.add_provider_for_display (Gdk.Display.get_default (), provider, STYLE_PROVIDER_PRIORITY_USER + 1);
+            StyleContext.add_provider_for_display (Sit.Display.get_default (), provider, STYLE_PROVIDER_PRIORITY_USER + 1);
             build_menu ();
             install_actions ();
             engine.arrived.connect (on_arrived);
@@ -477,7 +477,7 @@ namespace Singularity.Apps.Messages {
         private bool pins_loaded = false;
 
         private string pins_path () {
-            return Path.build_filename (store.root, "pins.json");
+            return GLib.Path.build_filename (store.root, "pins.json");
         }
 
         public bool is_pinned (string key) {
@@ -510,7 +510,7 @@ namespace Singularity.Apps.Messages {
         }
 
         private string drafts_path () {
-            return Path.build_filename (store.root, "drafts.json");
+            return GLib.Path.build_filename (store.root, "drafts.json");
         }
 
         private void load_drafts () {
@@ -556,7 +556,7 @@ namespace Singularity.Apps.Messages {
 .messages-list row.messages-conversation-row.unread .messages-row-title { font-weight: 700; }
 .messages-list row.messages-conversation-row:selected { background: alpha(@accent_bg_color, 0.18); color: inherit; }
 .messages-list { background: transparent; }
-.messages-service-badge { background: @window_bg_color; border-radius: 999px; padding: 2px; -gtk-icon-size: 12px; }
+.messages-service-badge { background: @window_bg_color; border-radius: 999px; padding: 2px; -sit-icon-size: 12px; }
 .messages-unread, .messages-nav-count { background: @accent_bg_color; color: @accent_fg_color; border-radius: 999px; padding: 0 6px; min-width: 10px; font-size: 0.8em; font-weight: 700; }
 .messages-nav-count { margin-left: 6px; }
 .messages-unread.quiet { background: alpha(currentColor, 0.18); color: inherit; }
@@ -597,7 +597,7 @@ namespace Singularity.Apps.Messages {
         string locale_dir = "/usr/share/locale";
         try {
             string exe = FileUtils.read_link ("/proc/self/exe");
-            locale_dir = Path.build_filename (Path.get_dirname (Path.get_dirname (exe)), "share", "locale");
+            locale_dir = GLib.Path.build_filename (GLib.Path.get_dirname (GLib.Path.get_dirname (exe)), "share", "locale");
         } catch (Error e) {
         }
         Intl.bindtextdomain ("singularity-messages", locale_dir);

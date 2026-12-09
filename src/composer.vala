@@ -114,16 +114,16 @@ namespace Singularity.Apps.Messages {
             });
             var keys = new EventControllerKey ();
             keys.key_pressed.connect ((val, code, state) => {
-                bool shift = (state & Gdk.ModifierType.SHIFT_MASK) != 0;
-                if ((val == Gdk.Key.Return || val == Gdk.Key.KP_Enter) && !shift) {
+                bool shift = (state & Sit.ModifierType.SHIFT_MASK) != 0;
+                if ((val == Sit.Key.Return || val == Sit.Key.KP_Enter) && !shift) {
                     submit ();
                     return true;
                 }
-                if (val == Gdk.Key.Escape && mode != "") {
+                if (val == Sit.Key.Escape && mode != "") {
                     clear_context ();
                     return true;
                 }
-                if (val == Gdk.Key.Up && text () == "" && mode == "") {
+                if (val == Sit.Key.Up && text () == "" && mode == "") {
                     edit_last ();
                     return true;
                 }
@@ -132,8 +132,8 @@ namespace Singularity.Apps.Messages {
             view.add_controller (keys);
         }
 
-        public void set_features (Features f, bool read_only) {
-            attachments = (f & Features.ATTACHMENTS) != 0;
+        public void set_features (Singularity.Messaging.Features f, bool read_only) {
+            attachments = (f & Singularity.Messaging.Features.ATTACHMENTS) != 0;
             attach_btn.visible = attachments;
             if (!attachments) clear_files ();
             sensitive = !read_only;
@@ -280,7 +280,7 @@ namespace Singularity.Apps.Messages {
         }
 
         private static string paste_dir () {
-            return Path.build_filename (Environment.get_user_cache_dir (), "singularity-messages", "paste");
+            return GLib.Path.build_filename (Environment.get_user_cache_dir (), "singularity-messages", "paste");
         }
 
         public static void forget (File file) {
@@ -292,28 +292,28 @@ namespace Singularity.Apps.Messages {
             }
         }
 
-        private bool paste_files (Gdk.Clipboard clipboard) {
+        private bool paste_files (Sit.Clipboard clipboard) {
             var formats = clipboard.formats;
-            if (formats.contain_gtype (typeof (Gdk.FileList))) {
-                clipboard.read_value_async.begin (typeof (Gdk.FileList), Priority.DEFAULT, null, (o, res) => {
+            if (formats.contain_gtype (typeof (Sit.FileList))) {
+                clipboard.read_value_async.begin (typeof (Sit.FileList), Priority.DEFAULT, null, (o, res) => {
                     try {
-                        var list = (Gdk.FileList) clipboard.read_value_async.end (res).get_boxed ();
+                        var list = (Sit.FileList) clipboard.read_value_async.end (res).get_boxed ();
                         foreach (var f in list.get_files ()) add_file (f);
                     } catch (Error e) {
                     }
                 });
                 return true;
             }
-            if (!formats.contain_gtype (typeof (Gdk.Texture))) return false;
+            if (!formats.contain_gtype (typeof (Sit.Texture))) return false;
             clipboard.read_texture_async.begin (null, (o, res) => {
                 try {
                     var texture = clipboard.read_texture_async.end (res);
                     if (texture == null) return;
                     DirUtils.create_with_parents (paste_dir (), 0700);
                     var stamp = new DateTime.now_local ().format ("%Y%m%d-%H%M%S");
-                    string path = Path.build_filename (paste_dir (), "%s-%s.png".printf (_("Image"), stamp));
+                    string path = GLib.Path.build_filename (paste_dir (), "%s-%s.png".printf (_("Image"), stamp));
                     for (int i = 2; FileUtils.test (path, FileTest.EXISTS); i++) {
-                        path = Path.build_filename (paste_dir (), "%s-%s-%d.png".printf (_("Image"), stamp, i));
+                        path = GLib.Path.build_filename (paste_dir (), "%s-%s-%d.png".printf (_("Image"), stamp, i));
                     }
                     if (texture.save_to_png (path)) add_file (File.new_for_path (path));
                 } catch (Error e) {

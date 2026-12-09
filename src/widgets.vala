@@ -39,14 +39,14 @@ namespace Singularity.Apps.Messages {
         private const string[] COLORS = { "#3584e4", "#2190a4", "#3a944a", "#c88800", "#ed5b00", "#e62d42", "#d56199", "#9141ac", "#6f8396", "#986a44" };
 
         private class Cached {
-            public Gdk.Texture texture;
+            public Sit.Texture texture;
             public uint64 stamp;
             public int64 checked;
         }
 
         private static Gee.HashMap<string, Cached>? textures = null;
 
-        private Gdk.Texture? texture;
+        private Sit.Texture? texture;
         private string initials = "";
         private string seed = "";
         private string group_icon = "";
@@ -84,7 +84,7 @@ namespace Singularity.Apps.Messages {
                     uint64 stamp = info.get_attribute_uint64 (FileAttribute.TIME_MODIFIED) ^ (uint64) info.get_size ();
                     if (stamp == known) return null;
                     var made = new Cached ();
-                    made.texture = Gdk.Texture.from_filename (path);
+                    made.texture = Sit.Texture.from_filename (path);
                     made.stamp = stamp;
                     return made;
                 }, Singularity.Async.Qos.USER, Singularity.Async.scope_of (this));
@@ -116,7 +116,7 @@ namespace Singularity.Apps.Messages {
         public override void snapshot (Snapshot snap) {
             float s = (float) int.min (get_width (), get_height ());
             var rect = Graphene.Rect ().init ((get_width () - s) / 2, (get_height () - s) / 2, s, s);
-            var clip = Gsk.RoundedRect ().init_from_rect (rect, s / 2);
+            var clip = Sit.RoundedRect ().init_from_rect (rect, s / 2);
             snap.push_rounded_clip (clip);
             if (texture != null) {
                 float tw = texture.width, th = texture.height;
@@ -124,20 +124,20 @@ namespace Singularity.Apps.Messages {
                 var tr = Graphene.Rect ().init (rect.origin.x + (s - tw * scale) / 2, rect.origin.y + (s - th * scale) / 2, tw * scale, th * scale);
                 snap.append_texture (texture, tr);
             } else if (initials == "") {
-                var bg = Gdk.RGBA ();
+                var bg = Sit.RGBA ();
                 bg.parse (COLORS[seed.hash () % COLORS.length]);
                 snap.append_color (bg, rect);
                 var theme = IconTheme.get_for_display (get_display ());
                 int glyph = (int) (s * 0.55f);
                 var icon = theme.lookup_icon (group_icon != "" ? group_icon : "avatar-default-symbolic", null, glyph, 1, TextDirection.NONE, 0);
-                var white = Gdk.RGBA ();
+                var white = Sit.RGBA ();
                 white.parse ("#ffffff");
                 snap.save ();
                 snap.translate (Graphene.Point () { x = rect.origin.x + (s - glyph) / 2, y = rect.origin.y + (s - glyph) / 2 });
                 icon.snapshot_symbolic (snap, glyph, glyph, { white });
                 snap.restore ();
             } else {
-                var bg = Gdk.RGBA ();
+                var bg = Sit.RGBA ();
                 bg.parse (COLORS[seed.hash () % COLORS.length]);
                 snap.append_color (bg, rect);
                 var layout = create_pango_layout (initials);
@@ -149,7 +149,7 @@ namespace Singularity.Apps.Messages {
                 layout.get_pixel_size (out lw, out lh);
                 snap.save ();
                 snap.translate (Graphene.Point () { x = rect.origin.x + (s - lw) / 2, y = rect.origin.y + (s - lh) / 2 });
-                var white = Gdk.RGBA ();
+                var white = Sit.RGBA ();
                 white.parse ("#ffffff");
                 snap.append_layout (layout, white);
                 snap.restore ();
@@ -451,7 +451,7 @@ namespace Singularity.Apps.Messages {
             for (int i = 0; i < preview_items.size; i++) preview (preview_items[i], preview_targets[i]);
         }
 
-        public static void show_preview (Button btn, Gdk.Texture texture) {
+        public static void show_preview (Button btn, Sit.Texture texture) {
             int w = int.min (280, texture.width);
             int h = (int) ((double) w * texture.height / int.max (1, texture.width));
             if (h > 320) {

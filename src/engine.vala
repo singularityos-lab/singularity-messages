@@ -24,7 +24,7 @@ namespace Singularity.Apps.Messages {
             var out_px = new uint8[stride * SIZE];
             int half = SIZE / 2;
             for (int i = 0; i < 2; i++) {
-                var tex = Gdk.Texture.from_filename (paths[i]);
+                var tex = Sit.Texture.from_filename (paths[i]);
                 int tw = tex.get_width ();
                 int th = tex.get_height ();
                 var src = new uint8[tw * th * 4];
@@ -47,7 +47,7 @@ namespace Singularity.Apps.Messages {
                     }
                 }
             }
-            var result = new Gdk.MemoryTexture (SIZE, SIZE, Gdk.MemoryFormat.B8G8R8A8_PREMULTIPLIED, new Bytes (out_px), stride);
+            var result = new Sit.MemoryTexture (SIZE, SIZE, Sit.MemoryFormat.B8G8R8A8_PREMULTIPLIED, new Bytes (out_px), stride);
             if (!result.save_to_png (target)) throw new IOError.FAILED ("could not write %s", target);
         }
     }

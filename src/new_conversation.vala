@@ -25,7 +25,7 @@ namespace Singularity.Apps.Messages {
 
             var names = new Sit.StringList (null);
             foreach (var ch in engine.get_channels ()) {
-                if (!ch.supports (Features.NEW_CONVERSATION)) continue;
+                if (!ch.supports (Singularity.Messaging.Features.NEW_CONVERSATION)) continue;
                 choices.add (ch);
                 names.append (ch.title);
             }

@@ -160,14 +160,14 @@ void test_merge_and_store () {
     check (listed == 0, "an unchanged conversation list does not report a change");
 }
 
-uint32 pixel_at (Gdk.Texture t, int x, int y) {
+uint32 pixel_at (Sit.Texture t, int x, int y) {
     var px = new uint8[t.get_width () * t.get_height () * 4];
     t.download (px, t.get_width () * 4);
     int o = (y * t.get_width () + x) * 4;
     return ((uint32) px[o + 2] << 16) | ((uint32) px[o + 1] << 8) | px[o];
 }
 
-Gdk.Texture solid (int w, int h, uint8 r, uint8 g, uint8 b) {
+Sit.Texture solid (int w, int h, uint8 r, uint8 g, uint8 b) {
     var px = new uint8[w * h * 4];
     for (int i = 0; i < w * h; i++) {
         px[i * 4] = b;
@@ -175,7 +175,7 @@ Gdk.Texture solid (int w, int h, uint8 r, uint8 g, uint8 b) {
         px[i * 4 + 2] = r;
         px[i * 4 + 3] = 255;
     }
-    return new Gdk.MemoryTexture (w, h, Gdk.MemoryFormat.B8G8R8A8_PREMULTIPLIED, new Bytes (px), w * 4);
+    return new Sit.MemoryTexture (w, h, Sit.MemoryFormat.B8G8R8A8_PREMULTIPLIED, new Bytes (px), w * 4);
 }
 
 void test_group_avatar () {
@@ -187,7 +187,7 @@ void test_group_avatar () {
         check (solid (120, 80, 255, 0, 0).save_to_png (a), "first fixture written");
         check (solid (64, 64, 0, 0, 255).save_to_png (b), "second fixture written");
         GroupAvatar.compose ({ a, b }, out_path);
-        var got = Gdk.Texture.from_filename (out_path);
+        var got = Sit.Texture.from_filename (out_path);
         check (got.get_width () == 96 && got.get_height () == 96, "group avatar is square");
         check (pixel_at (got, 10, 48) == 0xff0000, "left half shows the first member");
         check (pixel_at (got, 85, 48) == 0x0000ff, "right half shows the second member");

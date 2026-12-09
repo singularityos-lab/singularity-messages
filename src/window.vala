@@ -135,7 +135,7 @@ namespace Singularity.Apps.Messages {
                 if (r != null) open_entry (r.entry.channel, r.entry.conversation.id);
             });
             var click = new GestureClick ();
-            click.button = Gdk.BUTTON_SECONDARY;
+            click.button = Sit.BUTTON_SECONDARY;
             click.pressed.connect ((n, x, y) => {
                 var r = list.get_row_at_y ((int) y) as ConversationRow;
                 if (r != null) conversation_menu (r);
@@ -221,7 +221,7 @@ namespace Singularity.Apps.Messages {
             thread.selection_mode = SelectionMode.NONE;
             thread.update_property (AccessibleProperty.LABEL, _("Messages"), -1);
             var press = new GestureClick ();
-            press.button = Gdk.BUTTON_SECONDARY;
+            press.button = Sit.BUTTON_SECONDARY;
             press.pressed.connect ((n, x, y) => {
                 var r = thread.get_row_at_y ((int) y) as MessageRow;
                 if (r != null) message_menu (r, x, y);
@@ -255,7 +255,7 @@ namespace Singularity.Apps.Messages {
             });
             composer.attach.connect (() => pick_files ());
             composer.edit_last.connect (() => {
-                if (open_channel == null || !open_channel.supports (Features.EDIT)) return;
+                if (open_channel == null || !open_channel.supports (Singularity.Messaging.Features.EDIT)) return;
                 var msgs = engine.messages (open_channel.id, open_conversation);
                 for (int i = msgs.size - 1; i >= 0; i--) {
                     var m = msgs[i];
@@ -266,10 +266,10 @@ namespace Singularity.Apps.Messages {
                 }
             });
 
-            var drop = new DropTarget (typeof (Gdk.FileList), Gdk.DragAction.COPY);
+            var drop = new DropTarget (typeof (Sit.FileList), Sit.DragAction.COPY);
             drop.drop.connect ((val, x, y) => {
-                var files = (Gdk.FileList) val.get_boxed ();
-                if (open_channel == null || !open_channel.supports (Features.ATTACHMENTS)) return false;
+                var files = (Sit.FileList) val.get_boxed ();
+                if (open_channel == null || !open_channel.supports (Singularity.Messaging.Features.ATTACHMENTS)) return false;
                 foreach (var f in files.get_files ()) composer.add_file (f);
                 return true;
             });
@@ -669,8 +669,8 @@ namespace Singularity.Apps.Messages {
             var ch = open_channel;
             string conv = open_conversation;
             var menu = new ContextMenu (row);
-            if (!m.deleted && ch.supports (Features.REPLIES) && m.state == MessageState.SENT) menu.add_item (_("Reply"), "mail-reply-sender-symbolic", () => composer.reply_to (m));
-            if (!m.deleted && ch.supports (Features.REACTIONS) && m.state == MessageState.SENT) {
+            if (!m.deleted && ch.supports (Singularity.Messaging.Features.REPLIES) && m.state == MessageState.SENT) menu.add_item (_("Reply"), "mail-reply-sender-symbolic", () => composer.reply_to (m));
+            if (!m.deleted && ch.supports (Singularity.Messaging.Features.REACTIONS) && m.state == MessageState.SENT) {
                 var react = menu.add_submenu (_("React"), "face-smile-symbolic");
                 foreach (string e in new string[] { "👍", "❤️", "😂", "😮", "😢", "🎉" }) {
                     string emoji = e;
@@ -681,8 +681,8 @@ namespace Singularity.Apps.Messages {
                 menu.add_item (_("Copy Text"), "edit-copy-symbolic", () => get_clipboard ().set_text (m.text));
             }
             if (m.outgoing && !m.deleted && m.state == MessageState.SENT) {
-                if (ch.supports (Features.EDIT) && m.attachments.size == 0) menu.add_item (_("Edit"), "document-edit-symbolic", () => composer.edit (m));
-                if (ch.supports (Features.DELETE)) {
+                if (ch.supports (Singularity.Messaging.Features.EDIT) && m.attachments.size == 0) menu.add_item (_("Edit"), "document-edit-symbolic", () => composer.edit (m));
+                if (ch.supports (Singularity.Messaging.Features.DELETE)) {
                     menu.add_separator ();
                     menu.add_item (_("Delete for Everyone"), "user-trash-symbolic", () => engine.remove.begin (ch, conv, m), "destructive");
                 }
@@ -693,7 +693,7 @@ namespace Singularity.Apps.Messages {
             }
             Graphene.Point p;
             if (thread.compute_point (row, Graphene.Point () { x = (float) x, y = (float) y }, out p)) {
-                Gdk.Rectangle r = { (int) p.x, (int) p.y, 1, 1 };
+                Sit.Rectangle r = { (int) p.x, (int) p.y, 1, 1 };
                 menu.pointing_to = r;
             }
             menu.popup ();
@@ -734,7 +734,7 @@ namespace Singularity.Apps.Messages {
         }
 
         private void pick_files () {
-            if (open_channel == null || !open_channel.supports (Features.ATTACHMENTS)) return;
+            if (open_channel == null || !open_channel.supports (Singularity.Messaging.Features.ATTACHMENTS)) return;
             var dialog = new FileDialog ();
             dialog.title = _("Attach Files");
             dialog.open_multiple.begin (this, null, (o, res) => {
@@ -747,7 +747,7 @@ namespace Singularity.Apps.Messages {
         }
 
         private async void send_files (Channel ch, string conv, Gee.List<File> files, string text, string? reply_to) {
-            bool caption = reply_to == null && ch.supports (Features.ATTACHMENTS);
+            bool caption = reply_to == null && ch.supports (Singularity.Messaging.Features.ATTACHMENTS);
             if (text != "" && !caption) yield engine.send (ch, conv, text, reply_to);
             show_toast (ngettext ("Sending %d file…", "Sending %d files…", files.size).printf (files.size));
             yield engine.upload_all (ch, conv, files, caption ? text : "");
@@ -755,17 +755,17 @@ namespace Singularity.Apps.Messages {
         }
 
         private bool author_refresh = false;
-        private HashTable<string, Gdk.Texture> previews = new HashTable<string, Gdk.Texture> (str_hash, str_equal);
+        private HashTable<string, Sit.Texture> previews = new HashTable<string, Sit.Texture> (str_hash, str_equal);
 
         private async void load_preview (Channel? ch, Attachment a, Button btn) {
             if (ch == null) return;
             string path = a.path;
             if (path == "" || !FileUtils.test (path, FileTest.EXISTS)) {
                 if (a.url == "") return;
-                string dir = Path.build_filename (Environment.get_user_cache_dir (), "singularity", "messages", "files");
+                string dir = GLib.Path.build_filename (Environment.get_user_cache_dir (), "singularity", "messages", "files");
                 string key = Checksum.compute_for_string (ChecksumType.SHA256, ch.id + "\n" + a.url).substring (0, 24);
                 string name = a.name != "" ? a.name.replace ("/", "_") : "image";
-                path = Path.build_filename (dir, key + "-" + name);
+                path = GLib.Path.build_filename (dir, key + "-" + name);
                 string? cached = cached_with_extension (path);
                 if (cached != null) {
                     path = cached;
@@ -787,7 +787,7 @@ namespace Singularity.Apps.Messages {
                 try {
                     uint8[] data;
                     yield File.new_for_path (path).load_contents_async (null, out data, null);
-                    texture = Gdk.Texture.from_bytes (new Bytes.take ((owned) data));
+                    texture = Sit.Texture.from_bytes (new Bytes.take ((owned) data));
                 } catch (Error e) {
                     return;
                 }
@@ -815,10 +815,10 @@ namespace Singularity.Apps.Messages {
                     if (a.url != "") launch (File.new_for_uri (a.url));
                     return;
                 }
-                string dir = Path.build_filename (Environment.get_user_cache_dir (), "singularity", "messages", "files");
+                string dir = GLib.Path.build_filename (Environment.get_user_cache_dir (), "singularity", "messages", "files");
                 DirUtils.create_with_parents (dir, 0700);
                 string name = a.name != "" ? a.name.replace ("/", "_") : "attachment";
-                string path = Path.build_filename (dir, name);
+                string path = GLib.Path.build_filename (dir, name);
                 FileUtils.set_data (path, bytes.get_data ());
                 a.path = ensure_extension (path);
                 launch (File.new_for_path (a.path));
@@ -861,7 +861,7 @@ namespace Singularity.Apps.Messages {
         }
 
         private static string ensure_extension (string path) {
-            string base_name = Path.get_basename (path);
+            string base_name = GLib.Path.get_basename (path);
             int dot = base_name.last_index_of_char ('.');
             if (dot > 0 && base_name.length - dot <= 5) return path;
             string? ext = sniffed_extension (path);
