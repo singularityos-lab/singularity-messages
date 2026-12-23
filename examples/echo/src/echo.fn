@@ -1,0 +1,119 @@
+package singularity.plugin.messages_echo
+
+import sinty.cells
+import sinty.messaging
+import sinty.streams
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+struct echoData {
+    log cells.List<messaging.Message>
+    room messaging.Conversation
+    serial i32
+}
+
+fn echoRoom(cell cells.Cell<echoData>) messaging.Conversation { cells.Read(cell, fn(data echoData) messaging.Conversation { data.room.Clone() }) }
+
+fn echoLog(cell cells.Cell<echoData>) cells.List<messaging.Message> { cells.Read(cell, fn(data echoData) cells.List<messaging.Message> { data.log.Clone() }) }
+
+/// Writes a message in the room.
+fn post(cell cells.Cell<echoData>, author String, name String, text String, replyTo Option<String>) messaging.Message {
+    const serial = cell.Edit(fn(&data echoData) i32 {
+        data.serial += 1
+        data.serial
+    })
+    const room = echoRoom(cell)
+    const made = messaging.NewMessage()
+    made.SetIdValue(format.I32(serial))
+    made.SetConversation(room.IdValue())
+    made.SetAuthorId(author)
+    made.SetAuthorName(name)
+    made.SetText(text)
+    made.SetOutgoing(author == "me")
+    made.SetTime(values.RealMicros() / 1000000)
+    if replyTo.IsSome() { made.SetReplyTo(cells.OrEmpty(replyTo)) }
+    echoLog(cell).Add(made.Clone())
+    room.SetActivity(made.Time())
+    room.SetLastPreview(made.Preview())
+    made
+}
+
+fn newEchoChannel() messaging.Channel {
+    const channel = messaging.FreshChannel()
+    channel.SetIdValue("echo:local")
+    channel.SetProviderId("echo")
+    channel.SetTitle("Echo")
+    channel.SetIconName("chat-message-new-symbolic")
+    channel.SetSelfId("me")
+    channel.SetFeatures(messaging.FeatureReplies())
+    channel.SetRealtime(messaging.Realtime.Push)
+    const room = messaging.NewConversation()
+    room.SetIdValue("echo")
+    room.SetTitle("Echo Bot")
+    room.SetKind(messaging.ConversationKind.Direct)
+    const cell = cells.NewCell(echoData { log = cells.Handles<messaging.Message>() room = room serial = 0 })
+    discard post(cell, "bot", "Echo Bot", "Hello! Write anything and I will answer.", .None)
+    const listing = cell.Clone()
+    const reading = cell.Clone()
+    const writing = cell.Clone()
+    const marking = cell.Clone()
+    const answering = channel.Weak()
+    var actions = messaging.NewChannelActions(
+        fn(_cancel streams.Cancellable) Result<cells.List<messaging.Conversation>, values.Fault> capture($listing) {
+            const list = cells.Handles<messaging.Conversation>()
+            list.Add(echoRoom(listing))
+            .Ok(list)
+        },
+        fn(_conversation String, after Option<String>, _limit i32, _cancel streams.Cancellable) Result<cells.List<messaging.Message>, values.Fault> capture($reading) {
+            const list = cells.Handles<messaging.Message>()
+            var taking = cells.OrEmpty(after) == ""
+            for m in echoLog(reading).Items() {
+                if taking { list.Add(m.Clone()) }
+                if cells.IsText(after, m.IdValue()) { taking = true }
+            }
+            .Ok(list)
+        },
+        fn(_conversation String, text String, replyTo Option<String>, _cancel streams.Cancellable) Result<messaging.Message, values.Fault> capture($writing, $answering) {
+            const mine = post(writing, "me", "", text, replyTo)
+            const kept = writing.Clone()
+            const channel = answering.Clone()
+            const id = mine.IdValue()
+            const said = strings.Copy(text)
+            discard sit.AddTimeout(0, 800, fn() bool capture($kept, $channel, $id, $said) {
+                const answer = post(kept, "bot", "Echo Bot", "You said: " + said, .Some(strings.Copy(id)))
+                answer.SetReplyPreview("You: " + said)
+                const room = echoRoom(kept)
+                room.SetUnread(room.Unread() + 1)
+                const batch = cells.Handles<messaging.Message>()
+                batch.Add(answer)
+                const target = channel.Get()
+                if !target.IsNull() { target.EmitIncoming(room.IdValue(), batch) }
+                false
+            })
+            .Ok(mine)
+        }
+    )
+    actions.MarkRead = .Some(fn(_conversation String, _message String, _cancel streams.Cancellable) Result<bool, values.Fault> capture($marking) {
+        echoRoom(marking).SetUnread(0)
+        .Ok(true)
+    })
+    channel.Implement($actions)
+    channel
+}
+
+/// The version of the module contract this plugin follows.
+extern c fn ModuleAbi() u32 as sinty_module_abi { 1 }
+
+/// Offers the Echo service to Messages.
+extern c fn Register() void as sinty_plugin_register {
+    const provider = messaging.FreshProvider()
+    const channel = newEchoChannel()
+    provider.Implement("echo", "Echo", "chat-message-new-symbolic", fn() Result<cells.List<messaging.Channel>, values.Fault> capture($channel) {
+        const list = cells.Handles<messaging.Channel>()
+        list.Add(channel.Clone())
+        .Ok(list)
+    })
+    messaging.OfferProvider(provider)
+}

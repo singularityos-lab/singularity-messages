@@ -1,44 +1,11 @@
 package main
 
+import sinty.fibers
+import sinty
 import sinty.cells
 import sinty.jsondoc
 import sinty.messaging
 import sinty.values
-
-struct messagesIntentsData {
-    made bool
-}
-
-struct MessagesIntents implements cells.Handle<MessagesIntents> {
-    cell cells.Cell<messagesIntentsData>
-
-    fn Clone(self) MessagesIntents { MessagesIntents { cell = self.cell.Clone() } }
-
-    fn Same(self, other MessagesIntents) bool { self.cell.Same(other.cell) }
-
-    fn IsNull(self) bool { self.cell.IsNull() }
-
-    fn Id(self) u64 { self.cell.Id() }
-}
-
-fn NoMessagesIntents() MessagesIntents { MessagesIntents { cell = cells.NullCell<messagesIntentsData>() } }
-
-fn messagesIntentsFields() messagesIntentsData {
-
-    messagesIntentsData {
-        made = true
-    }
-}
-
-fn freshMessagesIntents() MessagesIntents {
-
-    MessagesIntents { cell = cells.NewCell(messagesIntentsFields()) }
-}
-
-fn NewMessagesIntents() MessagesIntents {
-    const made = freshMessagesIntents()
-    made
-}
 
 fn MessagesIntentsTarget() String { "{\"type\":\"object\",\"properties\":{\"channel\":{\"type\":\"string\"},\"conversation\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"channel\",\"conversation\"]}" }
 
@@ -212,48 +179,67 @@ fn MessagesIntentsSendAsync(app MessagesApp, args jsondoc.Object) Result<jsondoc
     return .Ok(node)
 }
 
-fn MessagesIntentsRun(app MessagesApp, reply Unported_Singularity_AppIntentReply, args jsondoc.Object, which i32) void {
-    app.base().Hold()
-    var failure Option<values.Fault> = .None
-    while true {
-        var node = jsondoc.NoNode()
-        if which == 0 {
-            const got = MessagesIntentsListAsync(app, args) else fault {
-                failure = .Some(fault)
-                break
-            }
-            node = got.Clone()
-        } else {
-            if which == 1 {
-                const got = MessagesIntentsReadAsync(app, args) else fault {
-                    failure = .Some(fault)
-                    break
-                }
-                node = got.Clone()
-            } else {
-                const got = MessagesIntentsSendAsync(app, args) else fault {
-                    failure = .Some(fault)
-                    break
-                }
-                node = got.Clone()
-            }
-        }
-        unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_agent_intents:144", "call through Singularity.Apps.Messages.MessagesIntents.run.reply")
-        break
+fn MessagesIntentsFailure(fault values.Fault) sinty.IntentFailure {
+    if fault.Matches("GLib.IOError.NOT_FOUND") || fault.Matches("Singularity.Messaging.MessagingError.NOT_FOUND") return .NotFound
+    if fault.Matches("GLib.IOError.INVALID_ARGUMENT") return .InvalidArgument
+    if fault.Matches("GLib.IOError.PERMISSION_DENIED") return .PermissionDenied
+    if fault.Matches("GLib.IOError.NOT_SUPPORTED") return .NotSupported
+    .Failed
+}
+
+fn MessagesIntentsArguments(call sinty.AgentCall) jsondoc.Object {
+    const parser = jsondoc.NewParser()
+    const read = parser.LoadFromData(call.Arguments) else { return jsondoc.NewObject() }
+    discard read
+    const root = parser.GetRoot()
+    if root.IsNull() || root.GetNodeType() != jsondoc.NodeType.Object return jsondoc.NewObject()
+    root.GetObject()
+}
+
+fn MessagesIntentsAnswer(call sinty.AgentCall, result Result<jsondoc.Node, values.Fault>) void {
+    match result {
+        Ok(node): sinty.ReplyIntent(call, jsondoc.ToString(node, false))
+        Err(fault): sinty.FailIntent(call, MessagesIntentsFailure(fault), fault.Message)
     }
-    match failure {
-        Some(e): {
-            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_agent_intents:146", "call through Singularity.Apps.Messages.MessagesIntents.run.reply")
-        }
-        None: {}
-    }
-    app.base().Release()
+}
+
+fn MessagesIntentsPrepare(app MessagesApp, args jsondoc.Object) Result<jsondoc.Node, values.Fault> {
+    const person = MessagesIntentsText(args, "person")
+    const address = MessagesIntentsText(args, "address")
+    if person == "" && address == "" { return .Err(values.NewFault("GLib.IOError.INVALID_ARGUMENT", "give a person or an address")) }
+    app.Compose(person, address, MessagesIntentsText(args, "text"))
+    const o = jsondoc.NewObject()
+    o.SetStringMember("draft", MessagesIntentsText(args, "text"))
+    o.SetBooleanMember("sent", false)
+    const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+    node.SetObject(o)
+    .Ok(node)
+}
+
+fn addMessagesIntent(app MessagesApp, name String, description String, schema String, risk sinty.IntentRisk,
+    run fn(MessagesApp, jsondoc.Object) Result<jsondoc.Node, values.Fault>) void {
+    const owner = app.Clone()
+    app.Host().AddIntent(name, description, schema, risk, fn(call sinty.AgentCall) void capture($owner, run) {
+        const kept = sinty.KeepAgentCall(call)
+        const used = owner.Clone()
+        used.Hold()
+        fibers.Start(fn() void capture($kept, $used, run) {
+            MessagesIntentsAnswer(kept, run(used, MessagesIntentsArguments(kept)))
+            used.Release()
+        })
+    })
 }
 
 fn MessagesIntentsInstall(app MessagesApp) void {
-    const agent = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_agent_intents:152", "member Singularity.Application.agent of Singularity.Application")
-    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_agent_intents:153", "call Singularity.AppAgent.add_async_intent on Singularity.AppAgent")
-    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_agent_intents:156", "call Singularity.AppAgent.add_async_intent on Singularity.AppAgent")
-    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_agent_intents:158", "AddIntent takes only name String, description String, schema String, risk IntentRisk")
-    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_agent_intents:171", "call Singularity.AppAgent.add_async_intent on Singularity.AppAgent")
+    addMessagesIntent(app, "messages_list", "List the accounts and the most recent conversations, optionally filtered by account, words or unread only.",
+        "{\"type\":\"object\",\"properties\":{\"channel\":{\"type\":\"string\"},\"query\":{\"type\":\"string\"},\"unread_only\":{\"type\":\"boolean\"},\"limit\":{\"type\":\"integer\"}}}",
+        .Read, fn(used MessagesApp, args jsondoc.Object) Result<jsondoc.Node, values.Fault> { MessagesIntentsListAsync(used, args) })
+    addMessagesIntent(app, "messages_read", "Read the latest messages of a conversation.", MessagesIntentsTarget(), .Read,
+        fn(used MessagesApp, args jsondoc.Object) Result<jsondoc.Node, values.Fault> { MessagesIntentsReadAsync(used, args) })
+    addMessagesIntent(app, "messages_prepare", "Open a conversation with a person and put a draft in the composer without sending it.",
+        "{\"type\":\"object\",\"properties\":{\"person\":{\"type\":\"string\"},\"address\":{\"type\":\"string\"},\"text\":{\"type\":\"string\"}},\"required\":[\"text\"]}",
+        .Undoable, fn(used MessagesApp, args jsondoc.Object) Result<jsondoc.Node, values.Fault> { MessagesIntentsPrepare(used, args) })
+    addMessagesIntent(app, "messages_send", "Send a text message to a conversation, or to a new peer on an account.",
+        "{\"type\":\"object\",\"properties\":{\"channel\":{\"type\":\"string\"},\"conversation\":{\"type\":\"string\"},\"text\":{\"type\":\"string\"}},\"required\":[\"channel\",\"conversation\",\"text\"]}",
+        .Irreversible, fn(used MessagesApp, args jsondoc.Object) Result<jsondoc.Node, values.Fault> { MessagesIntentsSendAsync(used, args) })
 }

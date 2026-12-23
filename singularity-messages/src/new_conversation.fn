@@ -10,6 +10,7 @@ import sinty.streams
 import sinty.values
 import sit
 import std.text as strings
+import texts
 
 struct newConversationDialogStarted {
     channel messaging.Channel
@@ -188,19 +189,18 @@ fn newConversationDialogFields() newConversationDialogData {
     }
 }
 
-fn freshNewConversationDialog() NewConversationDialog {
-    const base = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_src_new_conversation.vala", "base widget Singularity.Widgets.AppDialog")
+fn freshNewConversationDialog(app sit.Application) NewConversationDialog {
+    const base = sinty.NewApplicationDialog(.Some(app), "", 0, true)
     NewConversationDialog { native = .Some(base) cell = cells.NewCell(newConversationDialogFields()) }
 }
 
 fn NewNewConversationDialog(app sit.Application, parent sit.Window, engine Engine, query String) NewConversationDialog {
-    const made = freshNewConversationDialog()
-    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_new_conversation:20", "base constructor")
+    const made = freshNewConversationDialog(app)
     made.SetEngine(engine.Clone())
     made.base().Window.SetTransientFor(parent)
     made.base().Window.SetTitle(i18n.TrIn("singularity-messages", "New Conversation"))
     made.base().Window.SetDefaultSize(460, 520)
-    const names = sit.NewStringList(unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_new_conversation:26", "null for [String]"))
+    var names = texts.NewList()
     for ch in engine.GetChannels().Items() {
         if !ch.Supports(64) continue
         made.Choices().Add(ch.Clone())
@@ -215,7 +215,7 @@ fn NewNewConversationDialog(app sit.Application, parent sit.Window, engine Engin
     const row = sinty.NewActionRow(i18n.TrIn("singularity-messages", "Service"), "")
     row.SetIconName("chat-message-new-symbolic")
     const serviceRow = row
-    made.SetService(sinty.NewChoiceButton(sinty.ListModelOf(names)))
+    made.SetService(sinty.NewChoiceButtonFromStrings(names))
     made.Service().Button.SetValign(sit.Align.Center)
     serviceRow.AddSuffix(made.Service().AsWidget())
     group.AddRow(serviceRow.AsWidget())

@@ -1,7 +1,9 @@
 package main
 
+import sinty.services
 import gvariant
 import sinty
+import sinty.collections as col
 import sinty.appcore
 import sinty.cells
 import sinty.fibers
@@ -50,6 +52,7 @@ struct messagesWindowData {
     consentChannel TeamsChannel
     authorRefresh bool
     previews cells.Map<String, sit.Texture>
+    threadRows cells.List<MessageRow>
 }
 
 struct MessagesWindow implements cells.Handle<MessagesWindow> {
@@ -204,7 +207,7 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
 
     fn BuildWelcome(self) sit.WidgetRef {
         const welcome = sinty.NewWelcomePage("", "", "")
-        unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_window:119", "assignment to Singularity.Widgets.WelcomePage.app_icon_name")
+        welcome.SetAppIconName("dev.sinty.messages")
         welcome.SetTitle(i18n.TrIn("singularity-messages", "Messages"))
         welcome.SetSubtitle(i18n.TrIn("singularity-messages", "Chats from Nextcloud Talk, Google Chat, Microsoft Teams, your phone and nearby computers."))
         const owner = self.Clone()
@@ -212,7 +215,7 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
             owner.App().OpenAccounts()
         })
         welcome.AddAction("phone", i18n.TrIn("singularity-messages", "Pair a Phone"), i18n.TrIn("singularity-messages", "Read and send text messages from your phone with Nearby"), fn() void {
-            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_window:123", "function Singularity.NearbyClient.open_app")
+            services.OpenNearbyApp("", "")
         })
         return welcome.AsWidget()
     }
@@ -225,7 +228,7 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
         const owner = self.Clone()
         discard self.List().OnRowSelected(fn(row sit.ListBoxRow) void capture($owner) {
             if owner.UpdatingSelection() return
-            const r = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_window:134", "cast from Sit.ListBoxRow to Singularity.Apps.Messages.ConversationRow?")
+            const r = owner.conversationRowOf(row.AsWidget())
             if !r.IsNull() {
                 owner.OpenEntry(r.Entry().Channel(), r.Entry().Conversation().IdValue())
             }
@@ -234,7 +237,7 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
         click.SetButton(3)
         const owner2 = self.Clone()
         discard click.OnPressed(fn(n i32, x f64, y f64) void capture($owner2) {
-            const r = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_window:140", "cast from Sit.ListBoxRow? to Singularity.Apps.Messages.ConversationRow?")
+            const r = owner2.conversationRowOf(rowAt(owner2.List(), y))
             if !r.IsNull() {
                 owner2.ConversationMenu(r)
             }
@@ -252,7 +255,7 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
         discard self.ListStack().AddNamed(listScroll, "list")
         discard self.ListStack().AddNamed(self.ListEmpty().Root, "empty")
         self.ListStack().SetVexpand(true)
-        self.SetBanner(unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_window:157", "NewBanner wants title String, style BannerStyle"))
+        self.SetBanner(sinty.NewBanner("", .Info))
         self.Banner().Root.SetVisible(false)
         const owner4 = self.Clone()
         discard self.Banner().OnButtonClicked(fn() void capture($owner4) {
@@ -330,7 +333,7 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
         press.SetButton(3)
         const owner = self.Clone()
         discard press.OnPressed(fn(n i32, x f64, y f64) void capture($owner) {
-            const r = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_window:226", "cast from Sit.ListBoxRow? to Singularity.Apps.Messages.MessageRow?")
+            const r = owner.messageRowOf(rowAt(owner.Thread(), y))
             if !r.IsNull() {
                 owner.MessageMenu(r, x, y)
             }
@@ -346,7 +349,14 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
         discard adj.OnValueChanged(fn() void capture($owner2, adj) {
             owner2.SetStickBottom(adj.GetValue() >= adj.GetUpper() - adj.GetPageSize() - 24.0)
         })
-        unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_window:238", "signal GLib.Object.notify")
+        const growing = self.Clone()
+        const tall = values.NewVar<f64>(adj.GetUpper(), fn(value f64) f64 { value })
+        discard adj.OnChanged(fn() void capture($growing, adj, $tall) {
+            const upper = adj.GetUpper()
+            if upper == tall.Get() return
+            tall.Set(upper)
+            if growing.StickBottom() { adj.SetValue(upper - adj.GetPageSize()) }
+        })
         self.SetComposer(NewComposer())
         const owner4 = self.Clone()
         discard self.Composer().OnSendText(fn(text String, reply messaging.Message) void capture($owner4) {
@@ -398,12 +408,11 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
                 }
             }
         })
-        const drop = sit.NewDropTarget(unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_window:269", "typeof"), sit.DragActionCopy())
+        const drop = sit.NewDropTarget(sit.ContentTypeFileList(), sit.DragActionCopy())
         const owner11 = self.Clone()
         discard drop.OnDrop(fn(val sit.ContentValue, x f64, y f64) bool capture($owner11) {
-            const files = val
             if owner11.OpenChannel().IsNull() || !owner11.OpenChannel().Supports(1) return false
-            for f in unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_window:273", "call Sit.FileList.get_files on Sit.FileList").Items() {
+            for f in appcore.FilesOf(val).Items() {
                 owner11.Composer().AddFile(f)
             }
             return true
@@ -544,7 +553,7 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
         self.SidebarBox().Append(self.NavRow("group", "system-users-symbolic", i18n.TrIn("singularity-messages", "Groups")).Button)
         if self.Engine().GetChannels().Size() > 0 {
             const label = sinty.NewSidebarSectionLabel(i18n.TrIn("singularity-messages", "Accounts"))
-            self.SidebarBox().Append(unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_window:362", "widget from Singularity.Widgets.SidebarSectionLabel"))
+            self.SidebarBox().Append(label)
             for ch in self.Engine().GetChannels().Items() {
                 const row = self.NavRow(ch.IdValue(), ch.IconName(), ch.Title())
                 if ch.Attention() != "" {
@@ -555,7 +564,7 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
         }
         if !self.NavRows().Has(self.Filter()) {
             self.SetFilter("all")
-            values.ValueOr<sinty.SidebarRow>(self.NavRows().Get("all"), unported("", "no empty value for Singularity.Widgets.SidebarRow")).SetActive(true)
+            self.NavRows().At("all").SetActive(true)
         }
         self.UpdateCounts()
     }
@@ -582,7 +591,7 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
         var problem Option<String> = .None
         self.SetConsentChannel(NoTeamsChannel())
         for ch in self.Engine().GetChannels().Items() {
-            const teams = ch.AsTeamsChannel()
+            const teams = TeamsChannelOf(ch)
             if !teams.IsNull() && teams.ConsentNeeded() {
                 self.SetConsentChannel(teams.Clone())
                 problem = .Some(i18n.Fill1(i18n.TrIn("singularity-messages", "%s: allow Messages to read and send your Teams chats"), ch.Title()))
@@ -601,41 +610,54 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
     }
 
     fn RequestConsent(self, ch TeamsChannel) void {
-        const manager = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_window:415", "function Singularity.Accounts.Manager.get_default")
-        const settings = cells.TextMap<appcore.Variant>(fn(value appcore.Variant) appcore.Variant { value.Clone() })
-        settings.Set("account", appcore.VariantString(ch.base.AccountId()))
-        settings.Set("capabilities", appcore.VariantString("chat"))
-        var failure Option<values.Fault> = .None
-        while true {
-            var url Option<String> = .None
-            const flow = manager.BeginSignIn("microsoft", settings.Clone(), unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_window:421", "handler un"))
-            const handler = values.NewVar<u64>(0, fn(value u64) u64 { value })
-            const flow2 = strings.Copy(flow)
-            const owner2 = self.Clone()
-            const ch3 = ch.Clone()
-            handler.Set(manager.OnSignInFinished(fn(id String, account String, err String) void capture($flow2, manager, $owner2, $ch3) {
-                if !strings.Equal(id, flow2) return
-                unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_window:425", "call GLib.Object.disconnect on Singularity.Accounts.Manager")
-                if err != "" {
-                    owner2.ShowToast(err)
-                } else {
-                    const owner = owner2.Clone()
-                    const ch2 = ch3.Clone()
-                    fibers.Start(fn() void capture($owner, $ch2) {
-                        owner.Engine().Refresh(ch2.base)
-                    })
-                }
-            }))
-            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_window:429", "OpenSignInWindow wants flowId String, url String, providerName String, providerIcon String, done fn(bool) void")
-            break
-        }
-        match failure {
-            Some(e): {
-                self.ShowToast(e.Message)
+        const manager = sinty.AccountsManagerDefault()
+        const settings = col.NewMap<String>()
+        settings.Set("account", ch.base.AccountId())
+        settings.Set("capabilities", "chat")
+        const asking = self.Clone()
+        const asked = ch.Clone()
+        manager.BeginSignIn("microsoft", settings, fn(flow String, url String, problem String) void capture($asking, $asked, manager) {
+            if problem != "" {
+                asking.ShowToast(problem)
+                return
             }
-            None: {}
-        }
+            const handler = values.NewVar<i32>(0, fn(value i32) i32 { value })
+            const kept = handler.Clone()
+            const waited = strings.Copy(flow)
+            const owner = asking.Clone()
+            const channel = asked.Clone()
+            handler.Set(manager.OnSignInFinished(fn(id String, _account String, err String) void capture($waited, $kept, manager, $owner, $channel) {
+                if !strings.Equal(id, waited) return
+                manager.DisconnectSignInFinished(kept.Get())
+                if err != "" {
+                    owner.ShowToast(err)
+                    return
+                }
+                const engine = owner.Engine()
+                const base = channel.base.Clone()
+                fibers.Start(fn() void capture($engine, $base) { engine.Refresh(base) })
+            }))
+            manager.OpenSignInWindow(flow, url, "Microsoft", "singularity-account-microsoft-symbolic", fn(_opened bool) void {})
+        })
     }
+
+    fn conversationRowOf(self, row sit.WidgetRef) ConversationRow {
+        const rows = self.Rows()
+        for key in rows.Keys().Items() {
+            const entry = rows.At(key)
+            if sinty.WidgetKey(entry.base()) == sinty.WidgetKey(row) return entry
+        }
+        NoConversationRow()
+    }
+
+    fn messageRowOf(self, row sit.WidgetRef) MessageRow {
+        for entry in self.ThreadRows().Items() {
+            if sinty.WidgetKey(entry.base()) == sinty.WidgetKey(row) return entry.Clone()
+        }
+        NoMessageRow()
+    }
+
+    fn ThreadRows(self) cells.List<MessageRow> { cells.Read(self.cell, fn(data messagesWindowData) cells.List<MessageRow> { data.threadRows.Clone() }) }
 
     fn QueueRebuild(self) void {
         if self.RebuildId() != 0 return
@@ -812,7 +834,10 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
         }
         var channel Option<String> = .None
         var conversation Option<String> = .None
-        if !unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_window:577", "call GLib.VariantDict.lookup on GLib.VariantDict") return
+        const open = d.LookupValue("open", "(ss)")
+        if open.IsNull() return
+        channel = .Some(open.GetChildValue(0).GetString())
+        conversation = .Some(open.GetChildValue(1).GetString())
         const ch = self.Engine().Channel(cells.OrEmpty(channel))
         if ch.IsNull() return
         self.OpenEntry(ch, cells.OrEmpty(conversation))
@@ -879,15 +904,9 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
 
     fn RefreshAuthorImages(self) void {
         if self.OpenChannel().IsNull() return
-        var child = self.Thread().GetFirstChild()
-        while !child.IsNone() {
-            const row = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_window:630", "cast from Sit.Widget? to Singularity.Apps.Messages.MessageRow?")
-            if row.IsNull() || row.Message().Outgoing() || row.Message().System() {
-                child = values.Must(child).GetNextSibling()
-                continue
-            }
+        for row in self.ThreadRows().Items() {
+            if row.Message().Outgoing() || row.Message().System() continue
             row.SetAuthorImage(self.App().Avatars().LookupAuthor(self.OpenChannel(), row.Message().AuthorId()))
-            child = values.Must(child).GetNextSibling()
         }
     }
 
@@ -948,6 +967,7 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
             discard row.OnRetry(fn() void capture($owner7, $msg4) {
                 owner7.Engine().Retry(owner7.OpenChannel(), owner7.OpenConversation(), msg4)
             })
+            self.ThreadRows().Add(row.Clone())
             self.Thread().Append(row.base())
         }
     }
@@ -1034,11 +1054,9 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
                 owner2.Engine().Discard(ch3, conv3, m3)
             })
         }
-        var p = sit.WidgetPoint { X = 0.0 Y = 0.0 }
-        const area = sit.WidgetPoint { X = 0.0 Y = 0.0 }
-        if unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_window:695", "ComputePoint takes only target Widget, x f64, y f64") {
-            const r = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_window:696", "initializer list for Sit.Rectangle")
-            menu.Popover.SetPointingTo(.Some(r))
+        match self.Thread().ComputePoint(row.base(), x, y) {
+            Some(p): menu.Popover.SetPointingTo(.Some(sit.Rectangle { X = values.IntOfF64(p[0]) Y = values.IntOfF64(p[1]) Width = 1 Height = 1 }))
+            None: {}
         }
         menu.Popup()
     }
@@ -1082,9 +1100,9 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
     }
 
     fn ConfirmDelete(self, e Entry) void {
-        const detail = i18n.TrIn("singularity-messages", "Hides the chat until a new message arrives.") if e.Channel().IsTeamsChannel() else i18n.TrIn("singularity-messages", "Leaves the conversation and removes it from the list.")
-        const dialog = sinty.NewConfirmDialog(self.App(), i18n.Fill1(i18n.TrIn("singularity-messages", "Delete “%s”?"), e.Conversation().Title()), "user-trash-symbolic", detail, i18n.TrIn("singularity-messages", "Delete"), sinty.ConfirmActionStyle.Destructive)
-        dialog.Dialog.Window.SetTransientFor(self.Clone())
+        const detail = i18n.TrIn("singularity-messages", "Hides the chat until a new message arrives.") if !TeamsChannelOf(e.Channel()).IsNull() else i18n.TrIn("singularity-messages", "Leaves the conversation and removes it from the list.")
+        const dialog = sinty.NewApplicationConfirmDialog(self.App().Native(), i18n.Fill1(i18n.TrIn("singularity-messages", "Delete “%s”?"), e.Conversation().Title()), "user-trash-symbolic", detail, i18n.TrIn("singularity-messages", "Delete"), sinty.ConfirmActionStyle.Destructive)
+        dialog.Dialog.Window.SetTransientFor(self.base().Window)
         dialog.Dialog.Window.SetModal(true)
         const owner3 = self.Clone()
         const e2 = e.Clone()
@@ -1094,7 +1112,11 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
             owner3.App().SetPinned(e2.Key(), false)
             const owner = owner3.Clone()
             const owner2 = owner3.Clone()
-            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_window:731", "call Singularity.Apps.Messages.Engine.delete_conversation on void")
+            const e3 = e2.Clone()
+            fibers.Start(fn() void capture($owner, $owner2, $e3) {
+                owner.Engine().DeleteConversation(e3.Channel(), e3.Conversation().IdValue())
+                owner2.QueueRebuild()
+            })
         })
         dialog.Present()
     }
@@ -1104,17 +1126,11 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
         const dialog = sit.NewFileDialog()
         dialog.SetTitle(i18n.TrIn("singularity-messages", "Attach Files"))
         const owner = self.Clone()
-        fibers.Start(fn() void capture(dialog, $owner) {
-            const outcome = dialog.OpenMultiple(.Some(owner.Clone()), .None)
-            var failure Option<values.Fault> = .None
-            while true {
-                const files Option<sit.ListModel> = .Some(outcome)
-                var i u32 = 0
-                while i < values.Must(files).GetNItems() {
-                    owner.Composer().AddFile(unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_window:743", "cast from #sit.ModelItem? to GLib.File"))
-                    i = values.AddU32(i, 1)
-                }
-                break
+        dialog.OpenMultipleAsync(.Some(self.base().Window), .None, fn(source sit.FileDialog, $result sit.FileDialogResult) void capture($owner) {
+            const files = source.OpenMultipleFinish($result) else { return }
+            for index in range(0, files.Len(), 1) {
+                const address = files.At(index, fn(item String) String { strings.Copy(item) }) else { break }
+                owner.Composer().AddFile(chosenFile(address))
             }
         })
     }
@@ -1170,31 +1186,17 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
             }
             a.SetPath(cells.OrEmpty(path))
         }
-        var texture = values.ValueOr<sit.Texture>(self.Previews().Get(cells.OrEmpty(path)), unported("", "no empty value for Sit.Texture"))
-        if texture.IsNull() {
-            var failure Option<values.Fault> = .None
-            while true {
-                var data = values.NoOctets()
-                unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_window:789", "call GLib.File.load_contents_async on GLib.File")
-                const texture2 = values.OrFault(sit.NewTextureFromBytes(data.Copy()))
-                const got = texture2 else fault {
-                    failure = .Some(fault)
-                    break
-                }
-                texture = got
-                break
-            }
-            match failure {
-                Some(e): {
-                    return
-                }
-                None: {}
-            }
-            if unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_window:794", "call GLib.HashTable.size on GLib.HashTable<string,Sit.Texture>") > 96 {
-                self.Previews().Clear()
-            }
-            self.Previews().Set(cells.OrEmpty(path), texture)
+        const place = cells.OrEmpty(path)
+        var found = self.Previews().Get(place)
+        if found.IsNone() {
+            const asked = strings.Copy(place)
+            const read = fibers.InWorker<pictureRead>(fn() pictureRead capture($asked) { readPicture(asked, 0) })
+            found = decodePicture(read)
+            if found.IsNone() return
+            if self.Previews().Size() > 96 { self.Previews().Clear() }
+            self.Previews().Set(strings.Copy(place), values.Must(found))
         }
+        const texture = values.Must(found)
         MessageRowShowPreview(btn, texture)
     }
 
@@ -1245,26 +1247,15 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
     }
 
     fn Launch(self, f platform.File) void {
-        const launcher = sit.NewFileLauncher(.Some(f.Clone()))
-        const owner = self.Clone()
-        fibers.Start(fn() void capture(launcher, $owner) {
-            const outcome = launcher.Launch(.Some(owner.Clone()), .None)
-            var failure Option<values.Fault> = .None
-            while true {
-                discard outcome
-                break
-            }
-            match failure {
-                Some(e): {
-                    owner.ShowToast(e.Message)
-                }
-                None: {}
-            }
-        })
+        const done = appcore.LaunchUri(f.GetUri()) else fault {
+            self.ShowToast(fault.Message)
+            return
+        }
+        discard done
     }
 
     fn NewConversation(self, query String) void {
-        const d = NewNewConversationDialog(self.App().base().Native, self.base().Window, self.Engine(), query)
+        const d = NewNewConversationDialog(self.App().Native(), self.base().Window, self.Engine(), query)
         const owner = self.Clone()
         discard d.OnStarted(fn(ch messaging.Channel, id String) void capture($owner) {
             owner.OpenById(ch.IdValue(), id)
@@ -1297,8 +1288,13 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
     fn CloseRequest(self) bool {
         self.SaveDraft()
         self.Engine().Focus("", "", false)
-        return unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_window:923", "emission of Sit.Window.close_request")
+        false
     }
+}
+
+fn rowAt(list sit.ListBox, y f64) sit.WidgetRef {
+    const row = list.GetRowAtY(values.IntOfF64(y)) else { return sit.NoWidget() }
+    row.AsWidget()
 }
 
 fn NoMessagesWindow() MessagesWindow { MessagesWindow { native = .None cell = cells.NullCell<messagesWindowData>() } }
@@ -1340,17 +1336,19 @@ fn messagesWindowFields() messagesWindowData {
         consentChannel = NoTeamsChannel()
         authorRefresh = false
         previews = cells.TextMap<sit.Texture>(fn(value sit.Texture) sit.Texture { value })
+        threadRows = cells.Handles<MessageRow>()
     }
 }
 
-fn freshMessagesWindow() MessagesWindow {
-    const base = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_src_window.vala", "base widget Singularity.Widgets.Window")
+fn freshMessagesWindow(app MessagesApp) MessagesWindow {
+    const base = app.Host().NewWindow(i18n.TrIn("singularity-messages", "Messages"), 1180, 780)
     MessagesWindow { native = .Some(base) cell = cells.NewCell(messagesWindowFields()) }
 }
 
 fn NewMessagesWindow(app MessagesApp) MessagesWindow {
-    const made = freshMessagesWindow()
-    made.base().Window.SetApplication(app.Clone())
+    const made = freshMessagesWindow(app)
+    const closing = made.Clone()
+    discard made.base().Window.OnCloseRequest(fn() bool capture($closing) { closing.CloseRequest() })
     made.SetApp(app.Clone())
     made.SetEngine(app.Engine())
     made.base().SetTitle(i18n.TrIn("singularity-messages", "Messages"))
@@ -1386,7 +1384,7 @@ fn NewMessagesWindow(app MessagesApp) MessagesWindow {
     made.MainStack().SetTransitionType(sit.StackTransitionType.Crossfade)
     discard made.MainStack().AddNamed(made.BuildWelcome(), "welcome")
     discard made.MainStack().AddNamed(made.BuildMain(), "main")
-    made.Split().AttachBackBubble(made.Clone())
+    made.Split().AttachBackBubble(made.base())
     made.SetOverlay(sit.NewOverlay())
     made.Overlay().SetChild(made.MainStack())
     made.base().SetContent(made.Overlay())
@@ -1420,7 +1418,7 @@ fn NewMessagesWindow(app MessagesApp) MessagesWindow {
     const owner9 = made.Clone()
     discard made.Engine().OnNetworkProblem(fn(ch String, msg String) void capture($owner9) {
         if !owner9.OpenChannel().IsNull() && strings.Equal(owner9.OpenChannel().IdValue(), ch) {
-            owner9.PresentToast(unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_window:96", "function Singularity.ModemError.toast_for"))
+            owner9.PresentToast(services.SettingsToast(msg, "network-mobile"))
         }
     })
     const owner11 = made.Clone()
@@ -1487,8 +1485,8 @@ fn MessagesWindowSniffedExtension(path String) Option<String> {
         None: {}
     }
     head.Resize(values.IntOfU64(got))
-    var uncertain = false
-    const mime = gio.ContentTypeGetMimeType(unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_window:844", "function GLib.ContentType.guess"))
+    const guessed = gio.ContentTypeGuess(.None, .Some(head.Bytes()), got)
+    const mime = gio.ContentTypeGetMimeType(guessed.Mime)
     if mime == "image/png" return .Some("png")
     if mime == "image/jpeg" return .Some("jpg")
     if mime == "image/gif" return .Some("gif")

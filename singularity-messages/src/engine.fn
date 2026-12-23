@@ -1,5 +1,6 @@
 package main
 
+import sinty
 import sinty.cells
 import sinty.fibers
 import sinty.i18n
@@ -10,6 +11,7 @@ import sinty.platform
 import sinty.streams
 import sinty.values
 import sit
+import std.bytes
 import std.text as strings
 
 struct engineMessagesChanged {
@@ -153,16 +155,19 @@ fn GroupAvatarPrefix() String { "group:" }
 
 fn GroupAvatarSize() i32 { 96 }
 
+fn avatarByte(data bytes.Bytes, index i32) u8 { data[values.UlongOfI32(index)] }
+
 fn GroupAvatarCompose(paths cells.List<String>, target String) Result<bool, values.Fault> {
     const stride = GroupAvatarSize() * 4
     const outPx = values.NewOctets(stride * GroupAvatarSize())
     const half = GroupAvatarSize() / 2
     for i in range(0, 2, 1) {
-        const tex = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_engine:27", "function Sit.Texture.from_filename")
+        const tex = sit.NewTextureFromFilename(paths.At(i)) else problem { return .Err(values.NewFault("GLib.IOError.FAILED", problem.Message)) }
         const tw = tex.GetWidth()
         const th = tex.GetHeight()
-        const src = values.NewOctets(tw * th * 4)
-        unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_engine:31", "Download takes only format MemoryFormat")
+        const pixels = tex.Download(sit.MemoryFormat.B8G8R8A8_PREMULTIPLIED) else problem { return .Err(values.NewFault("GLib.IOError.FAILED", problem.Message)) }
+        const src = pixels.Data
+        const rowBytes = values.IntOfU64(pixels.Stride)
         const x0 = 0 if i == 0 else half + 1
         const w = half - 1 if i == 0 else GroupAvatarSize() - half - 1
         const scale = f64.From(numeric.MinInt(tw, th)) / f64.From(GroupAvatarSize())
@@ -172,17 +177,17 @@ fn GroupAvatarCompose(paths cells.List<String>, target String) Result<bool, valu
             const sy = numeric.ClampInt(values.IntOfF64(cy + (f64.From(y) + 0.5) * scale), 0, th - 1)
             for x in range(0, w, 1) {
                 const sx = numeric.ClampInt(values.IntOfF64(cx + (f64.From(x) + 0.5) * scale), 0, tw - 1)
-                const so = (sy * tw + sx) * 4
+                const so = sy * rowBytes + sx * 4
                 const o = y * stride + (x0 + x) * 4
-                outPx.Set(o, src.At(so))
-                outPx.Set(o + 1, src.At(so + 1))
-                outPx.Set(o + 2, src.At(so + 2))
-                outPx.Set(o + 3, src.At(so + 3))
+                outPx.Set(o, avatarByte(src, so))
+                outPx.Set(o + 1, avatarByte(src, so + 1))
+                outPx.Set(o + 2, avatarByte(src, so + 2))
+                outPx.Set(o + 3, avatarByte(src, so + 3))
             }
         }
     }
-    const result = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_engine:50", "new Sit.MemoryTexture (Sit.MemoryTexture)")
-    if !unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_engine:51", "call Sit.Texture.save_to_png on Sit.MemoryTexture") {
+    const result = sit.NewMemoryTexture(GroupAvatarSize(), GroupAvatarSize(), sit.MemoryFormat.B8G8R8A8_PREMULTIPLIED, outPx.Bytes(), values.UlongOfI32(stride))
+    if !result.SaveToPng(target) {
         return .Err(values.NewFault("GLib.IOError.FAILED", "could not write " + target))
     }
     .Ok(true)
@@ -516,10 +521,8 @@ struct Engine implements cells.Handle<Engine> {
         discard self.Order().Remove(id)
         discard self.Convs().Unset(id)
         discard self.Reported().Unset(id)
-        var t u32 = 0
-        if unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_engine:188", "call Gee.AbstractMap.unset on Gee.HashMap<string,uint>") {
-            discard sit.RemoveSource(t)
-        }
+        const t = values.ValueOr<u32>(self.Timers().Get(id), 0)
+        if self.Timers().Unset(id) { discard sit.RemoveSource(t) }
         if !ch.IsNull() {
             ch.Close()
         }
@@ -529,10 +532,8 @@ struct Engine implements cells.Handle<Engine> {
     }
 
     fn Schedule(self, ch messaging.Channel) void {
-        var t u32 = 0
-        if unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_engine:195", "call Gee.AbstractMap.unset on Gee.HashMap<string,uint>") {
-            discard sit.RemoveSource(t)
-        }
+        const t = values.ValueOr<u32>(self.Timers().Get(ch.IdValue()), 0)
+        if self.Timers().Unset(ch.IdValue()) { discard sit.RemoveSource(t) }
         const id = ch.IdValue()
         const owner2 = self.Clone()
         const id2 = strings.Copy(id)
@@ -562,7 +563,7 @@ struct Engine implements cells.Handle<Engine> {
     fn DeleteConversation(self, ch messaging.Channel, conversation String) void {
         var failure Option<values.Fault> = .None
         while true {
-            const teams = ch.AsTeamsChannel()
+            const teams = TeamsChannelOf(ch)
             if !teams.IsNull() {
                 const done = teams.HideChat(conversation, streams.NoCancellable()) else fault {
                     failure = .Some(fault)
@@ -570,7 +571,7 @@ struct Engine implements cells.Handle<Engine> {
                 }
                 discard done
             }
-            const talk = ch.AsTalkChannel()
+            const talk = TalkChannelOf(ch)
             if !talk.IsNull() {
                 const done = talk.Leave(conversation, streams.NoCancellable()) else fault {
                     failure = .Some(fault)
@@ -1225,7 +1226,7 @@ struct Engine implements cells.Handle<Engine> {
     }
 
     fn UploadAll(self, ch messaging.Channel, conversation String, files cells.List<platform.File>, caption String) void {
-        const teams = ch.AsTeamsChannel()
+        const teams = TeamsChannelOf(ch)
         if teams.IsNull() {
             for i in range(0, files.Size(), 1) {
                 self.Upload(ch, conversation, files.At(i), strings.Copy(caption) if i == files.Size() - 1 else "")
@@ -1428,7 +1429,10 @@ fn NewEngine(store Store) Engine {
     const made = freshEngine()
     made.SetStore(store.Clone())
     made.SetStarted(values.RealMicros() / 1000000)
-    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_engine:94", "signal GLib.NetworkMonitor.network_changed")
+    const online = made.Clone()
+    sinty.OnNetworkChanged(fn(up bool) void capture($online) {
+        if up { online.RetryFailed() }
+    })
     const owner = made.Clone()
     made.SetRetryTimer(sit.AddTimeoutSeconds(0, 60, fn() bool capture($owner) {
         owner.RetryFailed()
@@ -1444,7 +1448,7 @@ fn EngineKeyOf(channel String, conversation String) String {
 }
 
 fn EngineCanDelete(ch messaging.Channel) bool {
-    return ch.IsTeamsChannel() || ch.IsTalkChannel()
+    return !TeamsChannelOf(ch).IsNull() || !TalkChannelOf(ch).IsNull()
 }
 
 fn EngineLastRemoteId(list cells.List<messaging.Message>) String {

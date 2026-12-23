@@ -125,7 +125,7 @@ fn freshStore() Store {
 fn NewStore() Store {
     const made = freshStore()
     const dir = values.EnvironmentText("SINGULARITY_MESSAGES_DIR")
-    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_store:12", "function GLib.Object")
+    made.SetRoot(cells.Or(dir, values.JoinPath([gio.XdgUserDataDir(), "singularity", "messages"])))
     made
 }
 

@@ -1,5 +1,6 @@
 package main
 
+import sinty
 import sinty.cells
 import sinty.drawing
 import sinty.fibers
@@ -10,6 +11,7 @@ import sinty.platform
 import sinty.values
 import sit
 import sit.gio
+import std.bytes
 import std.format
 import std.text as strings
 
@@ -142,30 +144,26 @@ struct ChatAvatar implements cells.Handle<ChatAvatar> {
     fn Load(self, path String) void {
         const hit = values.ValueOr<Cached>(ChatAvatarTextures().Get(path), NoCached())
         const known u64 = hit.Stamp() if !hit.IsNull() else 0
-        var fresh = NoCached()
-        var failure Option<values.Fault> = .None
-        while true {
-            fresh = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_widgets:82", "function Singularity.Async.run")
-            break
-        }
-        match failure {
-            Some(e): {
-                if e.Matches("GLib.IOError.CANCELLED") return
-                discard ChatAvatarTextures().Unset(path)
-                if cells.IsText(self.ImagePath(), path) {
-                    self.SetTexture(.None)
-                    self.base.QueueDraw()
-                }
-                return
-            }
-            None: {}
-        }
-        if fresh.IsNull() {
-            if !hit.IsNull() {
-                hit.SetChecked(values.MonotonicMicros())
+        const asked = strings.Copy(path)
+        const read = fibers.InWorker<pictureRead>(fn() pictureRead capture($asked, known) { readPicture(asked, known) })
+        if self.base.Id().Slot == 0 return
+        const missing = read.problem != ""
+        const shown = decodePicture(read)
+        if missing || read.changed && shown.IsNone() {
+            discard ChatAvatarTextures().Unset(path)
+            if cells.IsText(self.ImagePath(), path) {
+                self.SetTexture(.None)
+                self.base.QueueDraw()
             }
             return
         }
+        if !read.changed {
+            if !hit.IsNull() { hit.SetChecked(values.MonotonicMicros()) }
+            return
+        }
+        const fresh = NewCached()
+        fresh.SetTexture(values.Must(shown))
+        fresh.SetStamp(read.stamp)
         fresh.SetChecked(values.MonotonicMicros())
         ChatAvatarTextures().Set(strings.Copy(path), fresh.Clone())
         if !cells.IsText(self.ImagePath(), path) return
@@ -173,86 +171,90 @@ struct ChatAvatar implements cells.Handle<ChatAvatar> {
         self.base.QueueDraw()
     }
 
-    fn Measure(self, o sit.Orientation, forSize i32, &minimum i32, &natural i32, &mb i32, &nb i32) void {
-        natural = self.Size()
-        minimum = (natural + 0)
-        nb = -1
-        mb = (nb + 0)
-    }
-
     fn Snapshot(self, snap sit.Snapshot) void {
-        const s = f64.From(numeric.MinInt(self.base.GetWidth(), self.base.GetHeight()))
-        const rect Option<sit.WidgetBounds> = .Some(sit.WidgetBounds { X = values.Single(values.Single(f64.From(self.base.GetWidth()) - s) / 2.0) Y = values.Single(values.Single(f64.From(self.base.GetHeight()) - s) / 2.0) Width = s Height = s })
-        const outline = rect
-        const radius = values.Single(s / 2.0)
-        const clip =
-        unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_widgets:120", "PushRoundedClip wants x f64, y f64, width f64, height f64, radius f64")
-        if !self.Texture().IsNone() {
-            const tw = f64.From(values.Must(self.Texture()).GetWidth())
-            const th = f64.From(values.Must(self.Texture()).GetHeight())
-            const scale = values.Single(numeric.Max(values.Single(s / tw), values.Single(s / th)))
-            const tr Option<sit.WidgetBounds> = .Some(sit.WidgetBounds { X = rect.X + values.Single(values.Single(s - values.Single(tw * scale)) / 2.0) Y = rect.Y + values.Single(values.Single(s - values.Single(th * scale)) / 2.0) Width = values.Single(tw * scale) Height = values.Single(th * scale) })
-            snap.AppendScaledTexture(values.Must(self.Texture()), sit.CanvasFilter.Bilinear, tr.X, tr.Y, tr.Width, tr.Height)
-        } else {
-            if self.Initials() == "" {
-                const bg = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
-                const parsed = sit.ParseRgba(ChatAvatarColors().At(values.IntOfU32(values.Hash(self.Seed()) % values.UintOfI32(ChatAvatarColors().Size()))))
-                match parsed {
-                    Some(color): { bg = color }
-                    None: {}
-                }
-                discard parsed.IsSome()
-                snap.AppendColor(bg, rect.X, rect.Y, rect.Width, rect.Height)
-                const theme = sit.IconThemeGetForDisplay(self.base.GetDisplay())
-                const glyph = values.IntOfF64(values.Single(s * 0.550000011920929))
-                const icon = theme.LookupIcon(self.GroupIcon() if self.GroupIcon() != "" else "avatar-default-symbolic", unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_widgets:132", "null for [String]"), glyph, 1, sit.TextDirection.None, 0)
-                const white = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
-                const parsed2 = sit.ParseRgba("#ffffff")
-                match parsed2 {
-                    Some(color2): { white = color2 }
-                    None: {}
-                }
-                discard parsed2.IsSome()
-                snap.Save()
-                const area = sit.WidgetPoint { X = 0.0 Y = 0.0 }
-                snap.Translate(area.X, area.Y)
-                unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_widgets:137", "call Sit.SymbolicPaintable.snapshot_symbolic on Sit.IconPaintable")
-                snap.Restore()
-            } else {
-                const bg = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
-                const parsed = sit.ParseRgba(ChatAvatarColors().At(values.IntOfU32(values.Hash(self.Seed()) % values.UintOfI32(ChatAvatarColors().Size()))))
-                match parsed {
-                    Some(color): { bg = color }
-                    None: {}
-                }
-                discard parsed.IsSome()
-                snap.AppendColor(bg, rect.X, rect.Y, rect.Width, rect.Height)
-                const layout = self.base.CreatePangoLayout(self.Initials())
-                const fd = drawing.NewFontSpec()
-                fd.SetWeight(sit.FontWeight.Bold)
-                fd.SetAbsoluteSize(s * 0.38 * f64.From(1024))
-                layout.SetFont(fd)
-                var lw = 0
-                var lh = 0
-                const size = layout.PixelSize()
-                lw = size.Width
-                lh = size.Height
-                snap.Save()
-                const area = sit.WidgetPoint { X = 0.0 Y = 0.0 }
-                snap.Translate(area.X, area.Y)
-                const white = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
-                const parsed2 = sit.ParseRgba("#ffffff")
-                match parsed2 {
-                    Some(color2): { white = color2 }
-                    None: {}
-                }
-                discard parsed2.IsSome()
-                snap.AppendLayout(layout, white)
-                snap.Restore()
+        const width = sinty.FloatOf(i64.From(self.base.GetWidth()))
+        const height = sinty.FloatOf(i64.From(self.base.GetHeight()))
+        const s = numeric.Min(width, height)
+        const x = (width - s) / 2.0
+        const y = (height - s) / 2.0
+        snap.PushRoundedClip(x, y, s, s, s / 2.0)
+        match self.Texture() {
+            Some(texture): {
+                const tw = sinty.FloatOf(i64.From(texture.GetWidth()))
+                const th = sinty.FloatOf(i64.From(texture.GetHeight()))
+                const scale = numeric.Max(s / tw, s / th)
+                snap.AppendTexture(texture, x + (s - tw * scale) / 2.0, y + (s - th * scale) / 2.0, tw * scale, th * scale)
+            }
+            None: {
+                snap.AppendColor(avatarColor(self.Seed()), x, y, s, s)
+                if self.Initials() == "" { self.drawGlyph(snap, x, y, s) } else { self.drawInitials(snap, x, y, s) }
             }
         }
         snap.Pop()
     }
+
+    fn drawGlyph(self, snap sit.Snapshot, x f64, y f64, s f64) void {
+        const theme = sit.IconThemeGetForDisplay(self.base.GetDisplay())
+        const glyph = values.IntOfF64(s * 0.55)
+        const side = sinty.FloatOf(i64.From(glyph))
+        const name = if self.GroupIcon() != "" { self.GroupIcon() } else { "avatar-default-symbolic" }
+        const icon = theme.LookupIcon(name, [], glyph, 1, .None, 0)
+        snap.Save()
+        snap.Translate(x + (s - side) / 2.0, y + (s - side) / 2.0)
+        snap.PushMask(.Alpha)
+        snap.AppendPaintable(icon, side, side)
+        snap.Pop()
+        snap.AppendColor(whiteInk(), 0.0, 0.0, side, side)
+        snap.Pop()
+        snap.Restore()
+    }
+
+    fn drawInitials(self, snap sit.Snapshot, x f64, y f64, s f64) void {
+        const layout = self.base.CreatePangoLayout(self.Initials())
+        const fd = drawing.NewFontSpec()
+        fd.SetWeight(sit.FontWeight.Bold)
+        fd.SetAbsoluteSize(s * 0.38 * 1024.0)
+        layout.SetFont(fd)
+        const size = layout.PixelSize()
+        snap.Save()
+        snap.Translate(x + (s - sinty.FloatOf(i64.From(size.Width))) / 2.0, y + (s - sinty.FloatOf(i64.From(size.Height))) / 2.0)
+        snap.AppendLayout(layout, whiteInk())
+        snap.Restore()
+    }
+}
+
+fn whiteInk() sit.Rgba { sit.Rgba { Red = 1.0 Green = 1.0 Blue = 1.0 Alpha = 1.0 } }
+
+fn avatarColor(seed String) sit.Rgba {
+    const colors = ChatAvatarColors()
+    const picked = colors.At(values.IntOfU32(values.Hash(seed) % values.UintOfI32(colors.Size())))
+    sit.ParseRgba(picked) else { return whiteInk() }
+}
+
+/// What a worker read of a picture: its bytes when it changed, or why it could not be read.
+struct pictureRead {
+    problem String
+    changed bool
+    stamp u64
+    data own bytes.Bytes
+}
+
+fn readPicture(path String, known u64) pictureRead {
+    const info = platform.QueryInfo(platform.FileForPath(path), true) else fault {
+        return pictureRead { problem = fault.Message changed = false stamp = 0 data = bytes.FromText("") }
+    }
+    const stamp = values.UlongOfI64(info.GetModificationTime()) ^ values.UlongOfI64(info.GetSize())
+    if stamp == known return pictureRead { problem = "" changed = false stamp = stamp data = bytes.FromText("") }
+    const data = values.ReadFile(path) else fault {
+        return pictureRead { problem = fault.Message changed = false stamp = 0 data = bytes.FromText("") }
+    }
+    pictureRead { problem = "" changed = true stamp = stamp data = data.Bytes() }
+}
+
+fn decodePicture(read pictureRead) Option<sit.Texture> {
+    if !read.changed return .None
+    const made = sit.NewTextureFromBytes(read.data) else { return .None }
+    .Some(made)
 }
 
 fn NoChatAvatar() ChatAvatar { ChatAvatar { base = sit.NoWidget() cell = cells.NullCell<chatAvatarData>() } }
@@ -269,14 +271,19 @@ fn chatAvatarFields() chatAvatarData {
     }
 }
 
-fn freshChatAvatar() ChatAvatar {
-    const base = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_src_widgets.vala", "base widget Sit.Widget")
-    ChatAvatar { base = base cell = cells.NewCell(chatAvatarFields()) }
-}
-
 fn NewChatAvatar(size i32) ChatAvatar {
-    const made = freshChatAvatar()
+    const drawn = sit.NewCustomWidget("widget")
+    const made = ChatAvatar { base = drawn.AsWidget() cell = cells.NewCell(chatAvatarFields()) }
     made.SetSize(size)
+    const base = drawn.AsWidget()
+    const painting = made.cell.Weak()
+    drawn.OnMeasure(fn(_axis sit.Orientation, _across i32) sit.CustomMeasure capture(size) {
+        sit.CustomMeasure { Minimum = size Natural = size MinimumBaseline = -1 NaturalBaseline = -1 }
+    })
+    drawn.OnDraw(fn(snap sit.Snapshot, _width i32, _height i32) void capture($painting, base) {
+        const shown = ChatAvatar { base = base cell = painting.Get() }
+        if !shown.IsNull() { shown.Snapshot(snap) }
+    })
     made.base.AddCssClass("messages-avatar")
     made
 }
@@ -620,7 +627,7 @@ struct MessageRow implements cells.Handle<MessageRow> {
         const btn = sit.NewButton()
         btn.AddCssClass("messages-attachment")
         const box = sit.NewBox(sit.Orientation.Horizontal, 8)
-        const icon = sit.NewImageFromGicon(unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_widgets:416", "function GLib.ContentType.get_icon"))
+        const icon = sit.NewImageFromGicon(sinty.ContentTypeIcon(a.Mime()))
         icon.SetPixelSize(32)
         box.Append(icon)
         const textsValue = sit.NewBox(sit.Orientation.Vertical, 0)
@@ -816,9 +823,8 @@ fn NewMessageRow(m messaging.Message, showAuthor bool, group bool, avatarPath Op
 
 fn MessageRowIsImage(a messaging.Attachment) bool {
     if strings.StartsWith(a.Mime(), "image/") return true
-    var uncertain = false
-    const typeValue = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_widgets:446", "function GLib.ContentType.guess")
-    return !uncertain && unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_widgets:447", "function GLib.ContentType.is_mime_type")
+    const guessed = gio.ContentTypeGuess(.Some(a.Name()), .None, 0)
+    !guessed.Uncertain && gio.ContentTypeIsA(guessed.Mime, "image/*")
 }
 
 fn MessageRowShowPreview(btn sit.Button, texture sit.Texture) void {

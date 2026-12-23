@@ -155,14 +155,13 @@ fn newGroupDialogFields() newGroupDialogData {
     }
 }
 
-fn freshNewGroupDialog() NewGroupDialog {
-    const base = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_src_new_group.vala", "base widget Singularity.Widgets.AppDialog")
+fn freshNewGroupDialog(app sit.Application) NewGroupDialog {
+    const base = sinty.NewApplicationDialog(.Some(app), "", 0, true)
     NewGroupDialog { native = .Some(base) cell = cells.NewCell(newGroupDialogFields()) }
 }
 
 fn NewNewGroupDialog(app sit.Application, parent sit.Window, engine Engine) NewGroupDialog {
-    const made = freshNewGroupDialog()
-    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_new_group:19", "base constructor")
+    const made = freshNewGroupDialog(app)
     made.SetEngine(engine.Clone())
     made.base().Window.SetTransientFor(parent)
     made.base().Window.SetTitle(i18n.TrIn("singularity-messages", "New Group"))

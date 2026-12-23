@@ -558,6 +558,7 @@ fn implementTeamsChannel(channel TeamsChannel) void {
 fn NewTeamsChannel(account sinty.Account) TeamsChannel {
     const made = freshTeamsChannel()
     implementTeamsChannel(made)
+    rememberTeamsChannel(made)
     made.base.SetIdValue("teams:" + account.Id())
     made.base.SetProviderId("teams")
     made.SetAccount(account)
@@ -619,4 +620,15 @@ fn TeamsChannelMember(user String) jsondoc.Object {
     o.SetArrayMember("roles", roles)
     o.SetStringMember("user@odata.bind", "https://graph.microsoft.com/v1.0/users('" + user + "')")
     return o
+}
+
+@threadlocal
+var teamsChannels cells.Map<String, weakTeamsChannel> = cells.TextMap<weakTeamsChannel>(fn(value weakTeamsChannel) weakTeamsChannel { value.Clone() })
+
+fn rememberTeamsChannel(made TeamsChannel) void { teamsChannels.With(fn(table cells.Map<String, weakTeamsChannel>) void capture(made) { table.Set(format.U64(made.base.Id()), made.Weak()) }) }
+
+/// The channel of the provider behind a plain channel, or none.
+fn TeamsChannelOf(ch messaging.Channel) TeamsChannel {
+    const held = teamsChannels.With(fn(table cells.Map<String, weakTeamsChannel>) Option<weakTeamsChannel> capture(ch) { table.Get(format.U64(ch.Id())) }) else { return NoTeamsChannel() }
+    held.Get()
 }

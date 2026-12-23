@@ -1,0 +1,14 @@
+format foundation.package/v1
+name singularity.plugin.messages_echo
+version 0.1.0
+language 1
+fcs strict
+native_library c
+native_name messages-echo
+target linux
+source src
+dependency sit 1.0.0 path ../../../libsinty-own/sit/foundation/sit
+dependency sinty.cells 0.1.0 path ../../../libsinty-own/repo/cells
+dependency sinty.messaging 0.1.0 path ../../../libsinty-own/repo/messaging
+dependency sinty.streams 0.1.0 path ../../../libsinty-own/repo/streams
+dependency sinty.values 0.1.0 path ../../../libsinty-own/repo/values

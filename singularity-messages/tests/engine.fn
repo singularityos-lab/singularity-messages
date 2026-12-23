@@ -1,0 +1,315 @@
+package main
+
+import sinty.cells
+import sinty.fibers
+import sinty.messaging
+import sinty.streams
+import sinty.values
+import sit
+import sit.gio as gio
+import std.format
+import std.text as strings
+
+struct fakeData {
+    conversations cells.List<messaging.Conversation>
+    log cells.List<messaging.Message>
+    offline bool
+    sent i32
+    failing String
+}
+
+/// A channel whose service lives in the test.
+struct fakeChannel {
+    base messaging.Channel
+    cell cells.Cell<fakeData>
+
+    fn Clone(self) fakeChannel { fakeChannel { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn SetOffline(self, value bool) void { self.cell.Edit(fn(&data fakeData) void capture(value) { data.offline = value }) }
+
+    fn SetFailing(self, value String) void { self.cell.Edit(fn(&data fakeData) void capture(value) { data.failing = strings.Copy(value) }) }
+
+    fn Log(self) cells.List<messaging.Message> { cells.Read(self.cell, fn(data fakeData) cells.List<messaging.Message> { data.log.Clone() }) }
+
+    fn AddConversation(self, title String, activity i64) void {
+        const made = messaging.NewConversation()
+        made.SetIdValue("c1")
+        made.SetTitle(title)
+        made.SetActivity(activity)
+        cells.Read(self.cell, fn(data fakeData) cells.List<messaging.Conversation> { data.conversations.Clone() }).Add(made)
+    }
+
+    fn Add(self, id String, author String, text String, time i64) messaging.Message {
+        const made = messageOf(id, author, text, time)
+        self.Log().Add(made.Clone())
+        made
+    }
+}
+
+fn messageOf(id String, author String, text String, time i64) messaging.Message {
+    const made = messaging.NewMessage()
+    made.SetIdValue(id)
+    made.SetConversation("c1")
+    made.SetAuthorId(author)
+    made.SetAuthorName(author)
+    made.SetText(text)
+    made.SetTime(time)
+    made.SetOutgoing(author == "me")
+    made
+}
+
+fn batchOf(message messaging.Message) cells.List<messaging.Message> {
+    const list = cells.Handles<messaging.Message>()
+    list.Add(message.Clone())
+    list
+}
+
+fn networkFault(message String) values.Fault { values.NewFault("Singularity.Messaging.MessagingError.NETWORK", message) }
+
+fn newFakeChannel() fakeChannel {
+    const base = messaging.FreshChannel()
+    base.SetIdValue("fake:1")
+    base.SetProviderId("fake")
+    base.SetTitle("Fake")
+    base.SetSelfId("me")
+    base.SetFeatures(2 | 4 | 32)
+    const made = fakeChannel { base = base cell = cells.NewCell(fakeData {
+        conversations = cells.Handles<messaging.Conversation>() log = cells.Handles<messaging.Message>() offline = false sent = 0 failing = ""
+    }) }
+    const listing = made.cell.Clone()
+    const reading = made.cell.Clone()
+    const writing = made.cell.Clone()
+    const actions = messaging.NewChannelActions(
+        fn(_cancel streams.Cancellable) Result<cells.List<messaging.Conversation>, values.Fault> capture($listing) {
+            const failing = cells.Read(listing, fn(data fakeData) String { strings.Copy(data.failing) })
+            if failing != "" { return .Err(networkFault(failing)) }
+            .Ok(cells.Read(listing, fn(data fakeData) cells.List<messaging.Conversation> { data.conversations.Clone() }))
+        },
+        fn(_conversation String, after Option<String>, _limit i32, _cancel streams.Cancellable) Result<cells.List<messaging.Message>, values.Fault> capture($reading) {
+            const list = cells.Handles<messaging.Message>()
+            var taking = after.IsNone()
+            for m in cells.Read(reading, fn(data fakeData) cells.List<messaging.Message> { data.log.Clone() }).Items() {
+                if taking { list.Add(m.Clone()) }
+                if cells.IsText(after, m.IdValue()) { taking = true }
+            }
+            .Ok(list)
+        },
+        fn(_conversation String, text String, _replyTo Option<String>, _cancel streams.Cancellable) Result<messaging.Message, values.Fault> capture($writing) {
+            if cells.Read(writing, fn(data fakeData) bool { data.offline }) { return .Err(networkFault("offline")) }
+            const count = writing.Edit(fn(&data fakeData) i32 {
+                data.sent += 1
+                data.sent
+            })
+            const made = messageOf("s" + format.I32(count), "me", text, values.RealMicros() / 1000000)
+            cells.Read(writing, fn(data fakeData) cells.List<messaging.Message> { data.log.Clone() }).Add(made.Clone())
+            .Ok(made)
+        }
+    )
+    base.Implement($actions)
+    made
+}
+
+fn fakeProvider(channel fakeChannel) messaging.Provider {
+    const made = messaging.FreshProvider()
+    const base = channel.base.Clone()
+    made.Implement("fake", "Fake", "x", fn() Result<cells.List<messaging.Channel>, values.Fault> capture($base) {
+        const list = cells.Handles<messaging.Channel>()
+        list.Add(base.Clone())
+        .Ok(list)
+    })
+    made
+}
+
+fn testDirectory() String {
+    const root = gio.Getenv("TMPDIR")
+    const place = values.JoinPath([if root == "" { "." } else { root }, "messages-test-" + values.NewUuid()])
+    discard values.MakeDirectories(place)
+    place
+}
+
+/// Makes an engine over an empty archive, with the channel already discovered.
+fn engineWith(channel fakeChannel) Engine {
+    discard gio.Setenv("SINGULARITY_MESSAGES_DIR", testDirectory(), true)
+    const engine = NewEngine(NewStore())
+    engine.AddProvider(fakeProvider(channel))
+    const working = engine.Clone()
+    fibers.Start(fn() void capture($working) { working.Discover() })
+    fibers.Sleep(50)
+    engine
+}
+
+fn refresh(engine Engine, channel fakeChannel) void {
+    const working = engine.Clone()
+    const base = channel.base.Clone()
+    fibers.Start(fn() void capture($working, $base) { working.Refresh(base) })
+    fibers.Sleep(50)
+}
+
+fn send(engine Engine, channel fakeChannel, text String, reply Option<String>) void {
+    const working = engine.Clone()
+    const base = channel.base.Clone()
+    const written = strings.Copy(text)
+    const answered = cells.CopyOption(reply)
+    fibers.Start(fn() void capture($working, $base, $written, $answered) { working.Send(base, "c1", written, answered) })
+    fibers.Sleep(50)
+}
+
+fn counter() values.Var<i32> { values.NewVar<i32>(0, fn(value i32) i32 { value }) }
+
+test "messages merge and survive in the archive" {
+    const channel = newFakeChannel()
+    channel.AddConversation("Bruno", 100)
+    discard channel.Add("1", "bruno", "ciao", 100)
+    discard channel.Add("2", "me", "ehi", 110)
+    const engine = engineWith(channel)
+    expect(engine.GetChannels().Size() == 1)
+    expect(engine.Entries(.None, "").Size() == 1)
+    const working = engine.Clone()
+    const base = channel.base.Clone()
+    fibers.Start(fn() void capture($working, $base) { working.Load(base, "c1") })
+    fibers.Sleep(50)
+    const shown = engine.Messages("fake:1", "c1")
+    expect(shown.Size() == 2)
+    expect(engine.FindConversation("fake:1", "c1").LastPreview() == "ehi")
+    const twice = messageOf("1", "", "ciao (edited)", 100)
+    twice.SetEdited(true)
+    engine.Merge(channel.base, "c1", batchOf(twice), false)
+    expect(shown.Size() == 2)
+    expect(shown.At(0).Text() == "ciao (edited)")
+    engine.Flush()
+    const kept = NewStore().LoadMessages("fake:1", "c1")
+    expect(kept.Size() == 2)
+    expect(kept.At(1).Text() == "ehi")
+    expect(kept.At(0).Edited())
+    const changes = counter()
+    const counted = changes.Clone()
+    discard engine.OnMessagesChanged(fn(_channel String, _conversation String) void capture($counted) { counted.Set(counted.Get() + 1) })
+    const same = cells.Handles<messaging.Message>()
+    for m in shown.Items() {
+        const copy = messageOf(m.IdValue(), m.AuthorId(), m.Text(), m.Time())
+        copy.SetConversation(m.Conversation())
+        copy.SetAuthorName(m.AuthorName())
+        copy.SetOutgoing(m.Outgoing())
+        copy.SetEdited(m.Edited())
+        same.Add(copy)
+    }
+    engine.Merge(channel.base, "c1", same, false)
+    expect(changes.Get() == 0)
+    engine.Merge(channel.base, "c1", batchOf(messageOf("2", "me", "ehi!", 110)), false)
+    expect(changes.Get() == 1)
+    expect(shown.At(1).Text() == "ehi!")
+    const listed = counter()
+    const heard = listed.Clone()
+    discard engine.OnConversationsChanged(fn() void capture($heard) { heard.Set(heard.Get() + 1) })
+    refresh(engine, channel)
+    expect(listed.Get() == 0)
+}
+
+fn solid(width i32, height i32, red u8, green u8, blue u8) sit.Texture {
+    const pixels = values.NewOctets(width * height * 4)
+    for at in range(0, width * height) {
+        pixels.Set(at * 4, blue)
+        pixels.Set(at * 4 + 1, green)
+        pixels.Set(at * 4 + 2, red)
+        pixels.Set(at * 4 + 3, 255)
+    }
+    sit.NewMemoryTexture(width, height, sit.MemoryFormat.B8G8R8A8_PREMULTIPLIED, pixels.Bytes(), values.UlongOfI32(width * 4))
+}
+
+fn expectPixel(texture sit.Texture, x i32, y i32, red u8, blue u8) void {
+    const read = texture.Download(sit.MemoryFormat.B8G8R8A8_PREMULTIPLIED) else { panic("the picture has no pixels") }
+    const at = y * values.IntOfU64(read.Stride) + x * 4
+    if avatarByte(read.Data, at + 2) != red || avatarByte(read.Data, at + 1) != 0 || avatarByte(read.Data, at) != blue { panic("a pixel has another colour") }
+}
+
+test "the avatar of a group shows its members side by side" {
+    const place = testDirectory()
+    const first = values.JoinPath([strings.Copy(place), "a.png"])
+    const second = values.JoinPath([strings.Copy(place), "b.png"])
+    const target = values.JoinPath([strings.Copy(place), "group.png"])
+    expect(solid(120, 80, 255, 0, 0).SaveToPng(first))
+    expect(solid(64, 64, 0, 0, 255).SaveToPng(second))
+    match GroupAvatarCompose(cells.TextsOf([first, second]), target) {
+        Ok(_): {}
+        Err(fault): panic(fault.Message)
+    }
+    const made = sit.NewTextureFromFilename(target) else { panic("the avatar was not written") }
+    expect(made.GetWidth() == 96)
+    expect(made.GetHeight() == 96)
+    expectPixel(made, 10, 48, 255, 0)
+    expectPixel(made, 85, 48, 0, 255)
+}
+
+test "a message that fails waits and goes out again" {
+    const channel = newFakeChannel()
+    channel.AddConversation("Bruno", 0)
+    const engine = engineWith(channel)
+    channel.SetOffline(true)
+    send(engine, channel, "first", .None)
+    const shown = engine.Messages("fake:1", "c1")
+    expect(shown.Size() == 1)
+    expect(shown.At(0).State() == messaging.MessageState.Failed)
+    engine.Flush()
+    const kept = NewStore().LoadMessages("fake:1", "c1")
+    expect(kept.Size() == 1)
+    expect(kept.At(0).State() == messaging.MessageState.Failed)
+    channel.SetOffline(false)
+    engine.Retry(channel.base, "c1", shown.At(0))
+    fibers.Sleep(50)
+    expect(shown.Size() == 1)
+    expect(shown.At(0).State() == messaging.MessageState.Sent)
+    expect(shown.At(0).IdValue() == "s1")
+    send(engine, channel, "second", .Some("s1"))
+    expect(shown.Size() == 2)
+    expect(shown.At(1).IdValue() == "s2")
+    engine.Merge(channel.base, "c1", channel.Log(), false)
+    expect(shown.Size() == 2)
+    const now = values.RealMicros() / 1000000
+    const local = messageOf("local-1", "", "sms", now)
+    local.SetOutgoing(true)
+    engine.Merge(channel.base, "c1", batchOf(local), false)
+    engine.Merge(channel.base, "c1", batchOf(channel.Add("99", "me", "sms", now + 2)), false)
+    var copies = 0
+    for m in shown.Items() {
+        if m.Text() == "sms" { copies += 1 }
+    }
+    expect(copies == 1)
+    expect(shown.At(shown.Size() - 1).IdValue() == "99")
+}
+
+test "only fresh messages of others notify" {
+    const channel = newFakeChannel()
+    channel.AddConversation("Bruno", 0)
+    const engine = engineWith(channel)
+    const arrived = counter()
+    const heard = arrived.Clone()
+    discard engine.OnArrived(fn(_channel messaging.Channel, _conversation messaging.Conversation, _message messaging.Message) void capture($heard) { heard.Set(heard.Get() + 1) })
+    const now = values.RealMicros() / 1000000
+    const batch = cells.Handles<messaging.Message>()
+    batch.Add(channel.Add("1", "bruno", "old", now - 3600))
+    batch.Add(channel.Add("2", "bruno", "new", now))
+    batch.Add(channel.Add("3", "me", "mine", now))
+    engine.Merge(channel.base, "c1", batch, true)
+    expect(arrived.Get() == 1)
+    engine.Focus("fake:1", "c1", true)
+    engine.Merge(channel.base, "c1", batchOf(channel.Add("4", "bruno", "seen", now)), true)
+    expect(arrived.Get() == 1)
+}
+
+test "an error that repeats is reported once" {
+    const channel = newFakeChannel()
+    const engine = engineWith(channel)
+    const reports = counter()
+    const heard = reports.Clone()
+    discard engine.OnProblem(fn(_channel String, _message String) void capture($heard) { heard.Set(heard.Get() + 1) })
+    channel.SetFailing("no registration")
+    for _turn in range(0, 3) { refresh(engine, channel) }
+    expect(reports.Get() == 1)
+    expect(channel.base.Attention() == "!no registration")
+    channel.SetFailing("")
+    refresh(engine, channel)
+    expect(channel.base.Attention() == "")
+    channel.SetFailing("no registration")
+    refresh(engine, channel)
+    expect(reports.Get() == 2)
+}

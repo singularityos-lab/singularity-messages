@@ -9,9 +9,8 @@ Messages for the [Singularity Desktop Environment](https://github.com/singularit
 ## Requirements
 
 - [Meson](https://mesonbuild.com/) ≥ 1.0
-- [Vala](https://vala.dev/) compiler
-- GTK4, libgee-0.8, libsoup-3.0, json-glib, libpeas-2
-- [libsingularity](https://github.com/singularityos-lab/libsingularity)
+- Foundation SDK
+- [libsinty](https://github.com/singularityos-lab/libsinty) and [sit](https://github.com/singularityos-lab/sit)
 
 ## Build & Install
 
@@ -20,6 +19,10 @@ meson setup build
 meson compile -C build
 meson install -C build
 ```
+
+`-Dfoundation_binary=PATH` installs a program that was built before.
+`-Dlegacy_vala=true` builds the former Vala implementation in `legacy/`, which needs the Vala compiler, GTK4, libgee-0.8,
+libsoup-3.0, json-glib-1.0, libpeas-2 and [libsingularity](https://github.com/singularityos-lab/libsingularity).
 
 Providers are plugins. `examples/echo` shows a minimal one.
 

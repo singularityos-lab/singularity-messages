@@ -357,7 +357,10 @@ struct TalkChannel implements cells.Handle<TalkChannel> {
         const source = accountweb.NewUploadSource(file, 0, info.GetSize())
         const found = gio.ContentTypeGetMimeType(cells.Or(info.GetContentType(), "application/octet-stream"))
         const typeValue = strings.Copy(found) if !false else "application/octet-stream"
-        const got3 = self.Rest().Http().SendFile("PUT", folder + "/" + TalkChannelEsc(target), .Some(strings.Copy(typeValue)), source, cells.NullMap<String, String>(), true, accountweb.NoTransferProgress(), cancel) else fault { return .Err(fault) }
+        const got3 = accountweb.SendFile(
+            self.Rest().Http(), "PUT", folder + "/" + TalkChannelEsc(target), .Some(strings.Copy(typeValue)), source,
+            cells.NullMap<String, String>(), true, fn(sent i64, total i64) void { discard sent discard total }, cancel
+        ) else fault { return .Err(fault) }
         const put = got3.Clone()
         if !put.Ok() {
             return .Err(values.NewFault("Singularity.Messaging.MessagingError.PROTOCOL", i18n.Fill1(i18n.TrIn("singularity-messages", "Upload failed (HTTP %u)"), format.U32(put.Status()))))
@@ -470,6 +473,7 @@ fn implementTalkChannel(channel TalkChannel) void {
 fn NewTalkChannel(account sinty.Account) TalkChannel {
     const made = freshTalkChannel()
     implementTalkChannel(made)
+    rememberTalkChannel(made)
     made.base.SetIdValue("talk:" + account.Id())
     made.base.SetProviderId("talk")
     made.SetAccount(account)
@@ -513,4 +517,15 @@ fn TalkChannelPathEscape(path String) String {
         sb.Append(platform.UriEscape(part, "", false))
     }
     return sb.Text()
+}
+
+@threadlocal
+var talkChannels cells.Map<String, weakTalkChannel> = cells.TextMap<weakTalkChannel>(fn(value weakTalkChannel) weakTalkChannel { value.Clone() })
+
+fn rememberTalkChannel(made TalkChannel) void { talkChannels.With(fn(table cells.Map<String, weakTalkChannel>) void capture(made) { table.Set(format.U64(made.base.Id()), made.Weak()) }) }
+
+/// The channel of the provider behind a plain channel, or none.
+fn TalkChannelOf(ch messaging.Channel) TalkChannel {
+    const held = talkChannels.With(fn(table cells.Map<String, weakTalkChannel>) Option<weakTalkChannel> capture(ch) { table.Get(format.U64(ch.Id())) }) else { return NoTalkChannel() }
+    held.Get()
 }

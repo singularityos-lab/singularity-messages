@@ -222,7 +222,7 @@ struct Composer implements cells.Handle<Composer> {
             typeValue = got.GetContentType()
             break
         }
-        if !typeValue.IsNone() && unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_composer:196", "function GLib.ContentType.is_mime_type") {
+        if !typeValue.IsNone() && gio.ContentTypeIsA(cells.OrEmpty(typeValue), "image/*") {
             const pic = sit.NewPictureForFile(file)
             pic.SetContentFit(sit.ContentFit.Cover)
             pic.SetSizeRequest(72, 72)
@@ -231,7 +231,7 @@ struct Composer implements cells.Handle<Composer> {
             const box = sit.NewBox(sit.Orientation.Vertical, 4)
             box.SetSizeRequest(72, 72)
             box.SetValign(sit.Align.Center)
-            const icon = sit.NewImageFromGicon(unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_composer:205", "function GLib.ContentType.get_icon") if !typeValue.IsNone() else unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_composer:205", "new GLib.ThemedIcon (GLib.ThemedIcon)"))
+            const icon = sit.NewImageFromGicon(sinty.ContentTypeIcon(cells.OrEmpty(typeValue)))
             icon.SetPixelSize(32)
             box.Append(icon)
             const name = sit.NewLabel(cells.OrEmpty(file.GetBasename()))
@@ -306,7 +306,7 @@ struct Composer implements cells.Handle<Composer> {
                 path = .Some(entry.GetString())
             }
             if !(!entry.IsNull()) break
-            self.AddFile(unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_composer:258", "function Singularity.Migration.local_file"))
+            self.AddFile(platform.FileForPath(sinty.MigrationLocalPath(cells.OrEmpty(path))))
         }
     }
 
@@ -339,44 +339,36 @@ struct Composer implements cells.Handle<Composer> {
 
     fn PasteFiles(self, clipboard sit.Clipboard) bool {
         const formats = clipboard.GetFormats()
-        if formats.ContainGtype(unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_composer:297", "typeof")) {
+        if formats.ContainGtype(sit.ContentTypeFileList()) {
             const owner = self.Clone()
-            fibers.Start(fn() void capture(clipboard, $owner) {
-                unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_composer:298", "call Sit.Clipboard.read_value_async on Sit.Clipboard")
-                var failure Option<values.Fault> = .None
-                while true {
-                    const list = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_composer:300", "cast from void* to Sit.FileList")
-                    for f in unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_composer:301", "call Sit.FileList.get_files on Sit.FileList").Items() {
-                        owner.AddFile(f)
-                    }
-                    break
+            clipboard.ReadFilesAsync(.None, fn(source sit.Clipboard, $result sit.ClipboardReadResult) void capture($owner) {
+                const list = source.ReadFilesFinish($result) else { return }
+                for index in range(0, list.Len(), 1) {
+                    const address = list.At(index, fn(item String) String { strings.Copy(item) }) else { break }
+                    owner.AddFile(chosenFile(address))
                 }
             })
             return true
         }
-        if !formats.ContainGtype(unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_composer:307", "typeof")) return false
+        if !formats.ContainGtype(sit.ContentTypeTexture()) return false
         const owner = self.Clone()
-        fibers.Start(fn() void capture(clipboard, $owner) {
-            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_composer:308", "ReadTextureAsync wants cancellation Option<concurrent.Cancellation>, ready fn(Clipboard, $ClipboardReadResult) void")
-            var failure Option<values.Fault> = .None
-            while true {
-                const texture =
-                if texture.IsNone() return
-                discard values.MakeDirectories(ComposerPasteDir())
-                const stamp = platform.DateTimeNowLocal().Format("%Y%m%d-%H%M%S")
-                var path = values.JoinPath([ComposerPasteDir(), i18n.TrIn("singularity-messages", "Image") + "-" + stamp + ".png"])
-                var i = 2
-                while values.FileExists(path) {
-                    path = values.JoinPath([ComposerPasteDir(), i18n.TrIn("singularity-messages", "Image") + "-" + stamp + "-" + format.I32(i) + ".png"])
-                    i += 1
-                }
-                if values.Must(texture).SaveToPng(path) {
-                    owner.AddFile(platform.FileForPath(path))
-                }
-                break
-            }
+        clipboard.ReadTextureAsync(.None, fn(source sit.Clipboard, $result sit.ClipboardReadResult) void capture($owner) {
+            const picture = source.ReadTextureFinish($result) else { return }
+            owner.keepPicture(picture)
         })
         return true
+    }
+
+    fn keepPicture(self, picture sit.Texture) void {
+        discard values.MakeDirectories(ComposerPasteDir())
+        const stamp = platform.DateTimeNowLocal().Format("%Y%m%d-%H%M%S")
+        var path = values.JoinPath([ComposerPasteDir(), i18n.TrIn("singularity-messages", "Image") + "-" + stamp + ".png"])
+        var i = 2
+        while values.FileExists(path) {
+            path = values.JoinPath([ComposerPasteDir(), i18n.TrIn("singularity-messages", "Image") + "-" + stamp + "-" + format.I32(i) + ".png"])
+            i += 1
+        }
+        if picture.SaveToPng(path) { self.AddFile(platform.FileForPath(path)) }
     }
 
     fn Submit(self) void {
@@ -411,6 +403,9 @@ struct Composer implements cells.Handle<Composer> {
         self.ContextBar().SetVisible(false)
     }
 }
+
+/// The file behind a path or an address.
+fn chosenFile(place String) platform.File { if strings.StartsWith(place, "file:") { platform.FileForUri(place) } else { platform.FileForPath(place) } }
 
 fn NoComposer() Composer { Composer { native = .None cell = cells.NullCell<composerData>() } }
 
@@ -505,11 +500,15 @@ fn NewComposer() Composer {
     made.View().SetRightMargin(10)
     made.View().AddCssClass("messages-entry-view")
     made.View().UpdateProperty(sit.AccessibleProperty.Label, sit.AccessibleString(i18n.TrIn("singularity-messages", "Message")))
-    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_composer:83", "function Singularity.Text.SpellIntegration.attach")
+    sinty.AttachSpelling(made.View())
     scroll.SetChild(made.View())
     frame.Append(scroll)
-    const chooser = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_composer:87", "new Sit.EmojiChooser (Sit.EmojiChooser)")
-    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_composer:88", "signal Sit.EmojiChooser.emoji_picked")
+    const chooser = sit.NewEmojiChooser()
+    const typing = made.Clone()
+    discard chooser.OnEmojiPicked(fn(emoji String) void capture($typing) {
+        typing.View().GetBuffer().InsertAtCursor(emoji)
+        discard typing.View().GrabFocus()
+    })
     made.SetEmojiBtn(sit.NewMenuButton())
     made.EmojiBtn().SetIconName("face-smile-symbolic")
     made.EmojiBtn().AddCssClass("flat")
@@ -534,7 +533,8 @@ fn NewComposer() Composer {
     discard made.View().GetBuffer().OnChanged(fn() void capture($owner4) {
         owner4.UpdateSend()
     })
-    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_composer:112", "signal Sit.TextView.paste_clipboard")
+    const pasting = made.Clone()
+    discard made.View().OnPasteClipboard(fn() bool capture($pasting) { pasting.Attachments() && pasting.PasteFiles(pasting.View().GetClipboard()) })
     const keys = sit.NewEventControllerKey()
     const owner5 = made.Clone()
     discard keys.OnKeyPressed(fn(val u32, code u32, stateValue u32) bool capture($owner5) {

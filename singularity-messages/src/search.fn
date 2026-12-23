@@ -1,100 +1,60 @@
 package main
 
+import sinty
 import sinty.cells
-import sinty.streams
-import sinty.values
+import texts
 
-struct messagesSearchProviderData {
-    app MessagesApp
+fn MessagesSearchQueryOf(terms texts.List) String { cells.Strip(texts.Join(terms, " ")) }
+
+fn searchConversations(app MessagesApp, terms texts.List) texts.List {
+    var ids = texts.NewList()
+    const query = MessagesSearchQueryOf(terms)
+    if cells.Length(query) < 2 || app.Engine().IsNull() { return ids }
+    const seen = cells.TextSet()
+    for entry in app.Engine().Entries(.None, query).Items() {
+        if ids.Len() >= 8 break
+        ids.Append(entry.Key())
+        discard seen.Add(entry.Key())
+    }
+    for entry in app.Engine().SearchMessages(query, 8).Items() {
+        if ids.Len() >= 12 break
+        if seen.Add(entry.Key()) { ids.Append(entry.Key()) }
+    }
+    ids
 }
 
-struct MessagesSearchProvider implements cells.Handle<MessagesSearchProvider> {
-    native Option<Unported_Singularity_SearchProviderService>
-    cell cells.Cell<messagesSearchProviderData>
-
-    fn Clone(self) MessagesSearchProvider { MessagesSearchProvider { native = self.native cell = self.cell.Clone() } }
-
-    fn Same(self, other MessagesSearchProvider) bool { self.cell.Same(other.cell) }
-
-    fn IsNull(self) bool { self.cell.IsNull() }
-
-    fn Id(self) u64 { self.cell.Id() }
-
-    fn base(self) Unported_Singularity_SearchProviderService { values.Must(self.native) }
-
-    fn App(self) MessagesApp { cells.Read(self.cell, fn(data messagesSearchProviderData) MessagesApp { data.app.Clone() }) }
-
-    fn SetApp(self, value MessagesApp) void { self.cell.Edit(fn(&data messagesSearchProviderData) void capture(value) { data.app = value.Clone() }) }
-
-    fn GetInitialResults(self, terms cells.List<String>, cancellable streams.Cancellable) Result<cells.List<String>, values.Fault> {
-        const q = MessagesSearchProviderQueryOf(terms)
-        if cells.Length(q) < 2 || self.App().Engine().IsNull() return .Ok(cells.Texts())
-        var ids = cells.Texts()
-        const seen = cells.TextSet()
-        for e in self.App().Engine().Entries(.None, q).Items() {
-            if ids.Size() >= 8 break
-            ids.Add(e.Key())
-            discard seen.Add(e.Key())
-        }
-        for e2 in self.App().Engine().SearchMessages(q, 8).Items() {
-            if ids.Size() >= 12 break
-            if seen.Add(e2.Key()) {
-                ids.Add(e2.Key())
-            }
-        }
-        return .Ok(ids.Copy())
-    }
-
-    fn GetResultMetas(self, ids cells.List<String>, cancellable streams.Cancellable) Result<cells.List<Unported_Singularity_SearchResultMeta>, values.Fault> {
-        var metas = cells.NewList<Unported_Singularity_SearchResultMeta>(fn(value Unported_Singularity_SearchResultMeta) Unported_Singularity_SearchResultMeta { value }, fn(left Unported_Singularity_SearchResultMeta, right Unported_Singularity_SearchResultMeta) bool { false })
-        for id in ids.Items() {
-            const parts = cells.Split(id, "\n", 2)
-            if parts.Size() != 2 continue
-            const ch = self.App().Engine().Channel(parts.At(0))
-            const c = self.App().Engine().FindConversation(parts.At(0), parts.At(1))
-            if ch.IsNull() || c.IsNull() continue
-            const meta = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_search:41", "new Singularity.SearchResultMeta (Singularity.SearchResultMeta)")
-            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_search:42", "assignment to Singularity.SearchResultMeta.description")
-            const avatar = self.App().Avatars().Lookup(ch, c)
-            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_search:44", "assignment to Singularity.SearchResultMeta.icon")
-            metas.Add(meta)
-        }
-        return .Ok(metas.Copy())
-    }
-
-    fn ActivateResult(self, id String, terms cells.List<String>, timestamp u32) Result<Unported_Singularity_SearchActivationReply_, values.Fault> {
+fn describeConversations(app MessagesApp, call sinty.SearchCall) void {
+    var metas = sinty.NewSearchMetas()
+    var index = 0
+    while index < call.Ids.Len() {
+        const id = call.Ids.At(index)
+        index += 1
         const parts = cells.Split(id, "\n", 2)
-        if parts.Size() == 2 {
-            self.App().ShowConversation(parts.At(0), parts.At(1))
-        }
-        return .Ok(.None)
+        if parts.Size() != 2 continue
+        const ch = app.Engine().Channel(parts.At(0))
+        const c = app.Engine().FindConversation(parts.At(0), parts.At(1))
+        if ch.IsNull() || c.IsNull() continue
+        const icon = cells.Or(app.Avatars().Lookup(ch, c), "dev.sinty.messages")
+        metas.Add(sinty.SearchMeta { Id = id Name = c.Title() Description = ch.Title() + " · " + c.LastPreview() Icon = icon Score = 0.0 })
     }
+    sinty.ReplySearchMetas(call, &metas)
+}
 
-    fn LaunchSearch(self, terms cells.List<String>, timestamp u32) void {
-        unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_search:57", "emission of GLib.Application.activate")
+/// Answers the desktop search with conversations and the messages inside them.
+fn answerSearch(app MessagesApp, call sinty.SearchCall) void {
+    if call.Method == "GetInitialResultSet" || call.Method == "GetSubsearchResultSet" {
+        sinty.ReplySearchResults(call, searchConversations(app, call.Terms))
+        return
     }
-}
-
-fn NoMessagesSearchProvider() MessagesSearchProvider { MessagesSearchProvider { native = .None cell = cells.NullCell<messagesSearchProviderData>() } }
-
-fn messagesSearchProviderFields() messagesSearchProviderData {
-
-    messagesSearchProviderData {
-        app = NoMessagesApp()
+    if call.Method == "GetResultMetas" {
+        describeConversations(app, call)
+        return
     }
-}
-
-fn freshMessagesSearchProvider() MessagesSearchProvider {
-    const base = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_src_search.vala", "base widget Singularity.SearchProviderService")
-    MessagesSearchProvider { native = .Some(base) cell = cells.NewCell(messagesSearchProviderFields()) }
-}
-
-fn NewMessagesSearchProvider(app MessagesApp) MessagesSearchProvider {
-    const made = freshMessagesSearchProvider()
-    made.SetApp(app.Clone())
-    made
-}
-
-fn MessagesSearchProviderQueryOf(terms cells.List<String>) String {
-    return cells.Strip(cells.Join(" ", terms))
+    sinty.ReplySearchDone(call)
+    if call.Method == "LaunchSearch" {
+        app.ShowWindow()
+        return
+    }
+    const parts = cells.Split(call.Id, "\n", 2)
+    if parts.Size() == 2 { app.ShowConversation(parts.At(0), parts.At(1)) }
 }

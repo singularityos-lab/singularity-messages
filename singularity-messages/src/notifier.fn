@@ -114,11 +114,11 @@ struct Avatars implements cells.Handle<Avatars> {
 
     fn LookupAuthor(self, ch messaging.Channel, authorId String) Option<String> {
         var url = ""
-        const teams = ch.AsTeamsChannel()
+        const teams = TeamsChannelOf(ch)
         if !teams.IsNull() {
             url = teams.PhotoUrl(authorId)
         }
-        const talk = ch.AsTalkChannel()
+        const talk = TalkChannelOf(ch)
         if !talk.IsNull() {
             url = talk.AvatarOf(authorId)
         }
@@ -166,7 +166,12 @@ struct Avatars implements cells.Handle<Avatars> {
         const parts = paths.Copy()
         var failure Option<values.Fault> = .None
         while true {
-            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_notifier:73", "function Singularity.Async.run")
+            fibers.Sleep(1)
+            const made = GroupAvatarCompose(parts, path) else fault {
+                failure = .Some(fault)
+                break
+            }
+            discard made
             discard self.Checked().Unset(path)
             self.EmitReady(key)
             break
@@ -352,7 +357,7 @@ fn NewHandlers() Handlers {
 }
 
 struct notifierData {
-    bus Unported_GLib_DBusConnection_
+    bus appcore.BusLink
     handlers cells.Map<u32, Handlers>
     byKey cells.Map<String, u32>
     lines cells.Map<String, cells.List<String>>
@@ -369,9 +374,9 @@ struct Notifier implements cells.Handle<Notifier> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn BusValue(self) Unported_GLib_DBusConnection_ { cells.Read(self.cell, fn(data notifierData) Unported_GLib_DBusConnection_ { data.bus }) }
+    fn BusValue(self) appcore.BusLink { cells.Read(self.cell, fn(data notifierData) appcore.BusLink { data.bus.Clone() }) }
 
-    fn SetBusValue(self, value Unported_GLib_DBusConnection_) void { self.cell.Edit(fn(&data notifierData) void capture(value) { data.bus = value }) }
+    fn SetBusValue(self, value appcore.BusLink) void { self.cell.Edit(fn(&data notifierData) void capture(value) { data.bus = value.Clone() }) }
 
     fn Handlers(self) cells.Map<u32, Handlers> { cells.Read(self.cell, fn(data notifierData) cells.Map<u32, Handlers> { data.handlers.Clone() }) }
 
@@ -385,7 +390,7 @@ struct Notifier implements cells.Handle<Notifier> {
 
     fn SetLines(self, value cells.Map<String, cells.List<String>>) void { self.cell.Edit(fn(&data notifierData) void capture(value) { data.lines = value.Clone() }) }
 
-    fn OnSignal(self, conn Unported_GLib_DBusConnection, sender Option<String>, path String, iface String, name String, parameters appcore.Variant) void {
+    fn OnSignal(self, path String, iface String, name String, parameters appcore.Variant) void {
         if name == "ActionInvoked" {
             var id u32 = 0
             var key Option<String> = .None
@@ -423,7 +428,7 @@ struct Notifier implements cells.Handle<Notifier> {
     }
 
     fn Show(self, key String, summary String, body String, image Option<String>, messageId String, onAction NotificationActivated, onReply NotificationReplied) void {
-        if self.BusValue().IsNone() return
+        if self.BusValue().IsNull() return
         var past = values.ValueOr<cells.List<String>>(self.Lines().Get(key), cells.NullList<String>())
         if past.IsNull() {
             past = cells.Texts()
@@ -448,7 +453,14 @@ struct Notifier implements cells.Handle<Notifier> {
         const replaces u32 = values.ValueOr<u32>(self.ByKey().Get(key), 0) if self.ByKey().Has(key) else 0
         var failure Option<values.Fault> = .None
         while true {
-            const reply = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_notifier:205", "call GLib.DBusConnection.call on GLib.DBusConnection?")
+            const reply = self.BusValue().Call(NotifierBus(), NotifierPath(), NotifierBus(), "Notify", appcore.VariantTuple([
+                appcore.VariantString(i18n.TrIn("singularity-messages", "Messages")), appcore.VariantUint32(replaces),
+                appcore.VariantString(cells.Or(image, "dev.sinty.messages")), appcore.VariantString(summary),
+                appcore.VariantString(cells.Join("\n", past)), appcore.VariantStrv(actions), hints.End(), appcore.VariantInt32(-1)
+            ]), "(u)", 5000) else fault {
+                failure = .Some(fault)
+                break
+            }
             var id u32 = 0
             id = reply.GetChildValue(0).GetUint32()
             const h = NewHandlers()
@@ -471,33 +483,24 @@ struct Notifier implements cells.Handle<Notifier> {
     }
 
     fn Withdraw(self, key String) void {
-        if self.BusValue().IsNone() || !self.ByKey().Has(key) return
+        if self.BusValue().IsNull() || !self.ByKey().Has(key) return
         const id = values.ValueOr<u32>(self.ByKey().Get(key), 0)
         discard self.ByKey().Unset(key)
         discard self.Lines().Unset(key)
         discard self.Handlers().Unset(id)
         const owner = self.Clone()
         fibers.Start(fn() void capture($owner) {
-            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_notifier:228", "call GLib.DBusConnection.call on GLib.DBusConnection?")
+            discard owner.BusValue().Call(NotifierBus(), NotifierPath(), NotifierBus(), "CloseNotification", appcore.VariantTuple([appcore.VariantUint32(id)]), "", 5000).IsOk()
         })
     }
 
     fn Badge(self, count i32) void {
-        if self.BusValue().IsNone() return
+        if self.BusValue().IsNull() return
         const props = appcore.NewVariantBuilder("a{sv}")
         props.AddEntry(appcore.VariantString("count"), appcore.VariantVariant(appcore.VariantInt64(i64.From(count))))
         props.AddEntry(appcore.VariantString("count-visible"), appcore.VariantVariant(appcore.VariantBoolean(count > 0)))
-        var failure Option<values.Fault> = .None
-        while true {
-            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_notifier:237", "call GLib.DBusConnection.emit_signal on GLib.DBusConnection?")
-            break
-        }
-        match failure {
-            Some(e): {
-                values.Debug("messages: " + e.Message)
-            }
-            None: {}
-        }
+        self.BusValue().Emit("/dev/sinty/messages/launcher", "com.canonical.Unity.LauncherEntry", "Update",
+            appcore.VariantTuple([appcore.VariantString("application://dev.sinty.messages.desktop"), props.End()]))
     }
 }
 
@@ -506,7 +509,7 @@ fn NoNotifier() Notifier { Notifier { cell = cells.NullCell<notifierData>() } }
 fn notifierFields() notifierData {
 
     notifierData {
-        bus = .None
+        bus = appcore.NoBusLink()
         handlers = cells.UintMap<Handlers>(fn(value Handlers) Handlers { value.Clone() })
         byKey = cells.TextMap<u32>(fn(value u32) u32 { value })
         lines = cells.TextMap<cells.List<String>>(fn(value cells.List<String>) cells.List<String> { value.Clone() })
@@ -520,18 +523,15 @@ fn freshNotifier() Notifier {
 
 fn NewNotifier() Notifier {
     const made = freshNotifier()
-    var failure Option<values.Fault> = .None
-    while true {
-        made.SetBusValue(.Some(unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_notifier:153", "function GLib.Bus.get_sync")))
-        unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_notifier:154", "call GLib.DBusConnection.signal_subscribe on GLib.DBusConnection?")
-        break
+    const bus = appcore.SessionLink() else fault {
+        values.Warn("messages: " + fault.Message)
+        return made
     }
-    match failure {
-        Some(e): {
-            values.Warn("messages: " + e.Message)
-        }
-        None: {}
-    }
+    made.SetBusValue(bus)
+    const owner = made.Clone()
+    discard bus.Subscribe("", NotifierBus(), "", NotifierPath(), fn(path String, iface String, member String, parameters appcore.Variant) void capture($owner) {
+        owner.OnSignal(path, iface, member, parameters)
+    })
     made
 }
 

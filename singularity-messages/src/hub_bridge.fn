@@ -1,5 +1,6 @@
 package main
 
+import sinty.services
 import sinty.cells
 import sinty.fibers
 import sinty.i18n
@@ -62,47 +63,58 @@ struct HubBridge implements cells.Handle<HubBridge> {
         for id in self.Published().Keys().Copy().Items() {
             if seen.Has(id) continue
             for item in values.ValueOr<cells.Set<String>>(self.Published().Get(id), cells.NullSet<String>()).Keys().Items() {
-                unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:49", "function Singularity.Hub.withdraw")
+                self.WithdrawItem(HubBridgePrefix() + id, item)
             }
             discard self.Published().Unset(id)
         }
     }
 
+    fn WithdrawItem(self, account String, id String) void {
+        const bus = self.App().Host().Application.Bus() else { return }
+        services.WithdrawHubItem(bus, account, id)
+    }
+
     fn PublishChannel(self, ch messaging.Channel) void {
-        const text = HubBridgeIsText(ch)
-        const account = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:56", "new Singularity.Hub.Account (Singularity.Hub.Account)")
-        unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:58", "assignment to Singularity.Hub.Account.icon_name")
-        unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:59", "assignment to Singularity.Hub.Account.app_id")
-        unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:60", "function Singularity.Hub.register_account")
+        const bus = self.App().Host().Application.Bus() else { return }
+        const written = HubBridgeIsText(ch)
+        const account = services.HubAccount {
+            Id = HubBridgeHubAccount(ch) Name = if ch.Title() != "" { ch.Title() } else { i18n.TrIn("singularity-messages", "Messages") } Detail = ""
+            IconName = if written { "mail-message-new-symbolic" } else { ch.IconName() }
+            Kind = if written { services.HubAccountKind.TextMessages } else { services.HubAccountKind.Messaging }
+            AppId = "dev.sinty.messages"
+        }
+        services.RegisterHubAccount(bus, account)
         const keep = cells.TextSet()
         var n = 0
         for entry in self.App().Engine().Entries(.Some(ch.IdValue()), "").Items() {
-            const before = n
+            if n >= HubBridgeLimit() break
             n += 1
-            if before >= HubBridgeLimit() break
             const c = entry.Conversation()
             if c.Activity() <= 0 continue
             const key = ch.IdValue() + "\n" + c.IdValue()
             if self.Hidden().Has(key) && values.ValueOr<i64>(self.Hidden().Get(key), 0) >= c.Activity() continue
             discard self.Hidden().Unset(key)
             discard keep.Add(c.IdValue())
-            const item = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:72", "new Singularity.Hub.Item (Singularity.Hub.Item)")
-            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:73", "assignment to Singularity.Hub.Item.sender")
-            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:74", "assignment to Singularity.Hub.Item.subject")
-            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:75", "assignment to Singularity.Hub.Item.preview")
-            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:76", "assignment to Singularity.Hub.Item.timestamp")
-            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:77", "assignment to Singularity.Hub.Item.unread")
-            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:78", "assignment to Singularity.Hub.Item.count")
-            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:79", "assignment to Singularity.Hub.Item.priority")
-            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:80", "assignment to Singularity.Hub.Item.app_id")
-            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:81", "assignment to Singularity.Hub.Item.body")
-            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:82", "function Singularity.Hub.publish")
+            var item = services.NewHubItem(account.Id, c.IdValue(), if written { services.HubItemKind.TextMessage } else { services.HubItemKind.Chat })
+            item.Sender = c.Title()
+            item.Subject = if c.Kind() == messaging.ConversationKind.Direct { "" } else { c.LastAuthor() }
+            item.Preview = c.LastPreview()
+            item.Timestamp = c.Activity()
+            item.Unread = c.Unread() > 0 || c.Mentioned()
+            item.Count = numeric.MaxInt(1, c.Unread())
+            item.Priority = c.Mentioned()
+            item.AppId = "dev.sinty.messages"
+            item.Body = self.BodyOf(ch, c)
+            services.PublishHubItem(bus, item)
         }
-        const before = values.ValueOr<cells.Set<String>>(self.Published().Get(ch.IdValue()), cells.NullSet<String>()) if self.Published().Has(ch.IdValue()) else cells.TextSet()
-        for id in before.Keys().Items() {
-            if !keep.Has(id) {
-                unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:86", "function Singularity.Hub.withdraw")
+        const known = self.Published().Get(ch.IdValue())
+        match known {
+            Some(earlier): {
+                for id in earlier.Keys().Items() {
+                    if !keep.Has(id) { services.WithdrawHubItem(bus, account.Id, id) }
+                }
             }
+            None: {}
         }
         self.Published().Set(ch.IdValue(), keep.Clone())
     }
@@ -176,7 +188,8 @@ fn freshHubBridge() HubBridge {
 fn NewHubBridge(app MessagesApp) HubBridge {
     const made = freshHubBridge()
     made.SetApp(app.Clone())
-    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:17", "function Singularity.Hub.install_action")
+    const acting = made.Clone()
+    services.InstallHubAction(app.Host().Application, fn(account String, id String, name String) void capture($acting) { acting.OnAction(account, id, name) })
     const owner = made.Clone()
     discard app.Engine().OnConversationsChanged(fn() void capture($owner) { discard owner.QueueFlush() })
     const owner2 = made.Clone()
@@ -185,7 +198,13 @@ fn NewHubBridge(app MessagesApp) HubBridge {
     discard app.Engine().OnMessagesChanged(fn(channel String, conversation String) void capture($owner3) {
         owner3.QueueFlush()
     })
-    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:21", "function GLib.Bus.watch_name")
+    const owner4 = made.Clone()
+    match app.Host().Application.Bus() {
+        Some(bus): {
+            discard bus.WatchNameWith("dev.sinty.Hub", fn(_name String, _owner String) void capture($owner4) { owner4.QueueFlush() }, fn(_name String) void {})
+        }
+        None: {}
+    }
     made
 }
 
