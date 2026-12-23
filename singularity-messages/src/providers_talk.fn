@@ -1,0 +1,516 @@
+package main
+
+import sinty
+import sinty.accountweb
+import sinty.cells
+import sinty.collections
+import sinty.i18n
+import sinty.jsondoc
+import sinty.messaging
+import sinty.numeric
+import sinty.platform
+import sinty.streams
+import sinty.values
+import sit.gio
+import std.format
+import std.text as strings
+
+struct talkProviderData {
+    made bool
+}
+
+struct TalkProvider implements cells.Handle<TalkProvider> {
+    base messaging.Provider
+    cell cells.Cell<talkProviderData>
+
+    fn Clone(self) TalkProvider { TalkProvider { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other TalkProvider) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) String {
+        return "talk"
+    }
+
+    fn Name(self) String {
+        return "Nextcloud Talk"
+    }
+
+    fn IconName(self) String {
+        return "singularity-account-nextcloud-symbolic"
+    }
+
+    fn Discover(self) Result<cells.List<messaging.Channel>, values.Fault> {
+        const list = cells.Handles<messaging.Channel>()
+        const accounts = sinty.AccountsManagerDefault().GetAccountsFor(.Chat)
+        accounts.Each(fn(_index i32, a sinty.Account) void capture(list) {
+            if a.Provider() == "nextcloud" && cells.Or(a.GetEndpoint("chat-api"), "talk") == "talk" { list.Add(NewTalkChannel(a).base) }
+        })
+        return .Ok(list)
+    }
+}
+
+fn NoTalkProvider() TalkProvider { TalkProvider { base = messaging.NoProvider() cell = cells.NullCell<talkProviderData>() } }
+
+fn talkProviderFields() talkProviderData {
+
+    talkProviderData {
+        made = true
+    }
+}
+
+fn freshTalkProvider() TalkProvider {
+    const cell0 = cells.NewCell(talkProviderFields())
+    TalkProvider { base = messaging.FreshProvider() cell = cell0 }
+}
+
+/// Gives the provider its name and the way it finds channels.
+fn implementTalkProvider(provider TalkProvider) void {
+    const weak = provider.base.Weak()
+    const cell = provider.cell.Clone()
+    provider.base.Implement(provider.IdValue(), provider.Name(), provider.IconName(), fn() Result<cells.List<messaging.Channel>, values.Fault> capture($weak, $cell) {
+        TalkProvider { base = weak.Get() cell = cell.Clone() }.Discover()
+    })
+}
+
+fn NewTalkProvider() TalkProvider {
+    const made = freshTalkProvider()
+    implementTalkProvider(made)
+    made
+}
+
+struct talkChannelData {
+    account Option<sinty.Account>
+    rest Rest
+    server String
+}
+
+struct TalkChannel implements cells.Handle<TalkChannel> {
+    base messaging.Channel
+    cell cells.Cell<talkChannelData>
+
+    fn Clone(self) TalkChannel { TalkChannel { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other TalkChannel) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Account(self) sinty.Account { cells.Read(self.cell, fn(data talkChannelData) sinty.Account { values.Must(data.account) }) }
+
+    fn SetAccount(self, value sinty.Account) void { self.cell.Edit(fn(&data talkChannelData) void capture(value) { data.account = .Some(value) }) }
+
+    fn Rest(self) Rest { cells.Read(self.cell, fn(data talkChannelData) Rest { data.rest.Clone() }) }
+
+    fn SetRest(self, value Rest) void { self.cell.Edit(fn(&data talkChannelData) void capture(value) { data.rest = value.Clone() }) }
+
+    fn Server(self) String { cells.Read(self.cell, fn(data talkChannelData) String { strings.Copy(data.server) }) }
+
+    fn SetServer(self, value String) void { self.cell.Edit(fn(&data talkChannelData) void capture(value) { data.server = strings.Copy(value) }) }
+
+    fn Api(self, path String) String {
+        return self.Server() + "/ocs/v2.php/apps/spreed/api/" + path
+    }
+
+    fn Conversations(self, cancel streams.Cancellable) Result<cells.List<messaging.Conversation>, values.Fault> {
+        const got = self.Rest().Ok("GET", self.Api("v4/room"), .None, .None, cancel) else fault { return .Err(fault) }
+        const r = got.Clone()
+        const list = cells.Handles<messaging.Conversation>()
+        const d = TalkChannelData(r)
+        if d.IsNull() || d.GetNodeType() != jsondoc.NodeType.Array return .Ok(list)
+        for n in d.GetArray().GetElements().Items() {
+            const o = n.GetObject()
+            const c = messaging.NewConversation()
+            c.SetIdValue(RestStr(o, "token", ""))
+            c.SetTitle(RestStr(o, "displayName", RestStr(o, "name", "")))
+            const typeValue = values.IntOfI64(RestNum(o, "type", 0))
+            c.SetKind(messaging.ConversationKind.Direct if typeValue == 1 || typeValue == 5 else messaging.ConversationKind.Group)
+            if typeValue == 1 {
+                c.SetPeer(RestStr(o, "name", ""))
+            }
+            c.SetUnread(values.IntOfI64(RestNum(o, "unreadMessages", 0)))
+            c.SetMentioned(RestNum(o, "unreadMention", 0) != 0)
+            c.SetActivity(RestNum(o, "lastActivity", 0))
+            c.SetReadOnly(RestNum(o, "readOnly", 0) != 0)
+            const level = values.IntOfI64(RestNum(o, "notificationLevel", 0))
+            c.SetMuted(level == 3)
+            c.SetMentionsOnly(level == 2)
+            c.SetAvatarUrl(self.Api("v1/room/" + TalkChannelEsc(c.IdValue()) + "/avatar"))
+            const last = RestObj(o, "lastMessage")
+            if !last.IsNull() {
+                const m = self.Parse(last, c.IdValue())
+                c.SetLastPreview(m.Preview())
+                c.SetLastAuthor("" if m.System() else (i18n.TrIn("singularity-messages", "You") if m.Outgoing() else m.AuthorName()))
+            }
+            list.Add(c.Clone())
+        }
+        return .Ok(list)
+    }
+
+    fn Substitute(self, text String, params jsondoc.Object, m messaging.Message) String {
+        if params.IsNull() return strings.Copy(text)
+        var s = strings.Copy(text)
+        for key in params.GetMembers().Items() {
+            const p = params.GetObjectMember(key)
+            if p.IsNull() continue
+            const typeValue = RestStr(p, "type", "")
+            if typeValue == "file" {
+                const a = messaging.NewAttachment()
+                a.SetName(RestStr(p, "name", ""))
+                a.SetMime(RestStr(p, "mimetype", ""))
+                a.SetSize(RestNum(p, "size", 0))
+                const path = RestStr(p, "path", "")
+                const url = self.Server() + "/remote.php/dav/files/" + TalkChannelEsc(self.base.SelfId()) + "/" + TalkChannelPathEscape(path) if path != "" else RestStr(p, "link", "")
+                a.SetUrl(strings.Copy(url))
+                m.Attachments().Add(a.Clone())
+                s = values.Replaced(s, "{" + key + "}", "")
+                continue
+            }
+            var name = RestStr(p, "name", "")
+            if typeValue == "user" || typeValue == "guest" || typeValue == "call" || typeValue == "user-group" {
+                name = "@" + name
+            }
+            s = values.Replaced(s, "{" + key + "}", name)
+        }
+        return cells.Strip(s)
+    }
+
+    fn Parse(self, o jsondoc.Object, conversation String) messaging.Message {
+        const m = messaging.NewMessage()
+        m.SetIdValue(RestStr(o, "id", ""))
+        m.SetConversation(strings.Copy(conversation))
+        m.SetAuthorId(RestStr(o, "actorId", ""))
+        m.SetAuthorName(RestStr(o, "actorDisplayName", m.AuthorId()))
+        m.SetTime(RestNum(o, "timestamp", 0))
+        m.SetSystem(RestStr(o, "systemMessage", "") != "")
+        m.SetOutgoing(RestStr(o, "actorType", "") == "users" && m.AuthorId() == self.base.SelfId())
+        m.SetDeleted(RestStr(o, "messageType", "") == "comment_deleted")
+        m.SetEdited(RestNum(o, "lastEditTimestamp", 0) > 0)
+        m.SetText(self.Substitute(RestStr(o, "message", ""), RestObj(o, "messageParameters"), m))
+        const parent = RestObj(o, "parent")
+        if !parent.IsNull() {
+            m.SetReplyTo(RestStr(parent, "id", ""))
+            const pm = messaging.NewMessage()
+            pm.SetText(self.Substitute(RestStr(parent, "message", ""), RestObj(parent, "messageParameters"), pm))
+            m.SetReplyPreview(RestStr(parent, "actorDisplayName", "") + ": " + pm.Preview())
+        }
+        const reactions = RestObj(o, "reactions")
+        if !reactions.IsNull() {
+            for k in reactions.GetMembers().Items() {
+                m.Reactions().Set(strings.Copy(k), values.IntOfI64(reactions.GetIntMember(k)))
+            }
+        }
+        for n in RestArr(o, "reactionsSelf").GetElements().Items() {
+            discard m.OwnReactions().Add(cells.OrEmpty(n.GetString()))
+        }
+        return m
+    }
+
+    fn ParseList(self, r RestReply, conversation String, reverse bool) cells.List<messaging.Message> {
+        const list = cells.Handles<messaging.Message>()
+        const d = TalkChannelData(r)
+        if d.IsNull() || d.GetNodeType() != jsondoc.NodeType.Array return list
+        for n in d.GetArray().GetElements().Items() {
+            const o = n.GetObject()
+            if TalkChannelHidden().Contains(RestStr(o, "systemMessage", "")) continue
+            list.Add(self.Parse(o, conversation))
+        }
+        if reverse {
+            const rev = cells.Handles<messaging.Message>()
+            for i in range(list.Size() - 1, 0 - 1, -1) {
+                rev.Add(list.At(i))
+            }
+            return rev
+        }
+        return list
+    }
+
+    fn Messages(self, conversation String, after Option<String>, limit i32, cancel streams.Cancellable) Result<cells.List<messaging.Message>, values.Fault> {
+        const q = cells.TextTable()
+        q.Set("limit", format.I32(numeric.ClampInt(limit, 1, 200)))
+        q.Set("setReadMarker", "0")
+        q.Set("includeLastKnown", "0")
+        if !after.IsNone() && !cells.IsText(after, "") {
+            q.Set("lookIntoFuture", "1")
+            q.Set("lastKnownMessageId", cells.OrEmpty(after))
+            q.Set("timeout", "0")
+        } else {
+            q.Set("lookIntoFuture", "0")
+        }
+        const got = self.Rest().Call("GET", RestQuery(self.Api("v1/chat/" + TalkChannelEsc(conversation)), q), .None, .None, cancel) else fault { return .Err(fault) }
+        const r = got.Clone()
+        if r.Status() == 304 return .Ok(cells.Handles<messaging.Message>())
+        if r.Status() != 200 {
+            return .Err(RestErrorFor(r, "chat"))
+        }
+        return .Ok(self.ParseList(r, conversation, after.IsNone() || cells.IsText(after, "")))
+    }
+
+    fn Wait(self, conversation String, after String, cancel streams.Cancellable) Result<bool, values.Fault> {
+        const q = cells.TextTable()
+        q.Set("lookIntoFuture", "1")
+        q.Set("lastKnownMessageId", strings.Copy(after))
+        q.Set("timeout", "30")
+        q.Set("limit", "1")
+        q.Set("setReadMarker", "0")
+        const got = self.Rest().Call("GET", RestQuery(self.Api("v1/chat/" + TalkChannelEsc(conversation)), q), .None, .None, cancel) else fault { return .Err(fault) }
+        const r = got.Clone()
+        return .Ok(r.Status() == 200)
+    }
+
+    fn Single(self, r RestReply, conversation String) Result<messaging.Message, values.Fault> {
+        const d = TalkChannelData(r)
+        if d.IsNull() || d.GetNodeType() != jsondoc.NodeType.Object {
+            return .Err(values.NewFault("Singularity.Messaging.MessagingError.PROTOCOL", i18n.TrIn("singularity-messages", "The server sent no message back")))
+        }
+        return .Ok(self.Parse(d.GetObject(), conversation))
+    }
+
+    fn Send(self, conversation String, text String, replyTo Option<String>, cancel streams.Cancellable) Result<messaging.Message, values.Fault> {
+        const f = cells.TextTable()
+        f.Set("message", strings.Copy(text))
+        if !replyTo.IsNone() && !cells.IsText(replyTo, "") {
+            f.Set("replyTo", cells.OrEmpty(replyTo))
+        }
+        const got = self.Rest().Ok("POST", self.Api("v1/chat/" + TalkChannelEsc(conversation)), .Some("application/x-www-form-urlencoded"), .Some(RestForm(f)), cancel) else fault { return .Err(fault) }
+        const r = got.Clone()
+        const got2 = self.Single(r, conversation) else fault { return .Err(fault) }
+        return .Ok(got2.Clone())
+    }
+
+    fn MarkRead(self, conversation String, message String, cancel streams.Cancellable) Result<bool, values.Fault> {
+        const f = cells.TextTable()
+        f.Set("lastReadMessage", strings.Copy(message))
+        const got = self.Rest().Ok("POST", self.Api("v1/chat/" + TalkChannelEsc(conversation) + "/read"), .Some("application/x-www-form-urlencoded"), .Some(RestForm(f)), cancel) else fault { return .Err(fault) }
+        .Ok(true)
+    }
+
+    fn Edit(self, conversation String, message String, text String, cancel streams.Cancellable) Result<bool, values.Fault> {
+        const f = cells.TextTable()
+        f.Set("message", strings.Copy(text))
+        const got = self.Rest().Ok("PUT", self.Api("v1/chat/" + TalkChannelEsc(conversation) + "/" + TalkChannelEsc(message)), .Some("application/x-www-form-urlencoded"), .Some(RestForm(f)), cancel) else fault { return .Err(fault) }
+        .Ok(true)
+    }
+
+    fn Remove(self, conversation String, message String, cancel streams.Cancellable) Result<bool, values.Fault> {
+        const got = self.Rest().Ok("DELETE", self.Api("v1/chat/" + TalkChannelEsc(conversation) + "/" + TalkChannelEsc(message)), .None, .None, cancel) else fault { return .Err(fault) }
+        .Ok(true)
+    }
+
+    fn React(self, conversation String, message String, emoji String, add bool, cancel streams.Cancellable) Result<bool, values.Fault> {
+        const f = cells.TextTable()
+        f.Set("reaction", strings.Copy(emoji))
+        const url = self.Api("v1/reaction/" + TalkChannelEsc(conversation) + "/" + TalkChannelEsc(message))
+        if add {
+            const got = self.Rest().Ok("POST", url, .Some("application/x-www-form-urlencoded"), .Some(RestForm(f)), cancel) else fault { return .Err(fault) }
+        } else {
+            const got = self.Rest().Ok("DELETE", RestQuery(url, f), .None, .None, cancel) else fault { return .Err(fault) }
+        }
+        .Ok(true)
+    }
+
+    fn Start(self, peer String, cancel streams.Cancellable) Result<String, values.Fault> {
+        const f = cells.TextTable()
+        f.Set("roomType", "1")
+        f.Set("invite", strings.Copy(peer))
+        const got = self.Rest().Ok("POST", self.Api("v4/room"), .Some("application/x-www-form-urlencoded"), .Some(RestForm(f)), cancel) else fault { return .Err(fault) }
+        const r = got.Clone()
+        const d = TalkChannelData(r)
+        if d.IsNull() || d.GetNodeType() != jsondoc.NodeType.Object {
+            return .Err(values.NewFault("Singularity.Messaging.MessagingError.PROTOCOL", i18n.TrIn("singularity-messages", "The server did not create the conversation")))
+        }
+        return .Ok(RestStr(d.GetObject(), "token", ""))
+    }
+
+    fn SearchPeople(self, query String, cancel streams.Cancellable) Result<cells.List<messaging.Peer>, values.Fault> {
+        const q = cells.TextTable()
+        q.Set("search", strings.Copy(query))
+        q.Set("itemType", "call")
+        q.Set("itemId", "new")
+        q.Set("shareTypes[]", "0")
+        q.Set("limit", "20")
+        const got = self.Rest().Ok("GET", RestQuery(self.Server() + "/ocs/v2.php/core/autocomplete/get", q), .None, .None, cancel) else fault { return .Err(fault) }
+        const r = got.Clone()
+        const list = cells.Handles<messaging.Peer>()
+        const d = TalkChannelData(r)
+        if d.IsNull() || d.GetNodeType() != jsondoc.NodeType.Array return .Ok(list)
+        for n in d.GetArray().GetElements().Items() {
+            const o = n.GetObject()
+            const pid = RestStr(o, "id", "")
+            if pid == self.base.SelfId() continue
+            list.Add(messaging.NewPeer(pid, RestStr(o, "label", pid), RestStr(o, "subline", "")))
+        }
+        return .Ok(list)
+    }
+
+    fn Upload(self, conversation String, file platform.File, caption String, cancel streams.Cancellable) Result<messaging.Message, values.Fault> {
+        const name = file.GetBasename()
+        const folder = self.Server() + "/remote.php/dav/files/" + TalkChannelEsc(self.base.SelfId()) + "/Talk"
+        const got = self.Rest().Call("MKCOL", folder, .None, .None, cancel) else fault { return .Err(fault) }
+        const target = platform.DateTimeNowLocal().Format("%Y%m%d-%H%M%S") + "_" + cells.OrEmpty(name)
+        const got2 = platform.QueryInfo(file, true) else fault { return .Err(fault) }
+        const info = got2.Clone()
+        const source = accountweb.NewUploadSource(file, 0, info.GetSize())
+        const found = gio.ContentTypeGetMimeType(cells.Or(info.GetContentType(), "application/octet-stream"))
+        const typeValue = strings.Copy(found) if !false else "application/octet-stream"
+        const got3 = self.Rest().Http().SendFile("PUT", folder + "/" + TalkChannelEsc(target), .Some(strings.Copy(typeValue)), source, cells.NullMap<String, String>(), true, accountweb.NoTransferProgress(), cancel) else fault { return .Err(fault) }
+        const put = got3.Clone()
+        if !put.Ok() {
+            return .Err(values.NewFault("Singularity.Messaging.MessagingError.PROTOCOL", i18n.Fill1(i18n.TrIn("singularity-messages", "Upload failed (HTTP %u)"), format.U32(put.Status()))))
+        }
+        const f = cells.TextTable()
+        f.Set("shareType", "10")
+        f.Set("shareWith", strings.Copy(conversation))
+        f.Set("path", "/Talk/" + target)
+        if cells.Strip(caption) != "" {
+            const meta = jsondoc.NewObject()
+            meta.SetStringMember("caption", cells.Strip(caption))
+            const gen = jsondoc.NewGenerator()
+            const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+            node.SetObject(meta)
+            gen.SetRoot(node)
+            f.Set("talkMetaData", gen.ToData())
+        }
+        const got4 = self.Rest().Ok("POST", self.Server() + "/ocs/v2.php/apps/files_sharing/api/v1/shares", .Some("application/x-www-form-urlencoded"), .Some(RestForm(f)), cancel) else fault { return .Err(fault) }
+        const m = messaging.NewMessage()
+        m.SetConversation(strings.Copy(conversation))
+        m.SetOutgoing(true)
+        m.SetAuthorId(self.base.SelfId())
+        m.SetTime(values.RealMicros() / 1000000)
+        m.SetText(strings.Copy(caption))
+        const a = messaging.NewAttachment()
+        a.SetName(cells.OrEmpty(name))
+        a.SetMime(strings.Copy(typeValue))
+        a.SetSize(info.GetSize())
+        a.SetPath(cells.Or(file.GetPath(), ""))
+        m.Attachments().Add(a.Clone())
+        return .Ok(m)
+    }
+
+    fn Leave(self, conversation String, cancel streams.Cancellable) Result<bool, values.Fault> {
+        const got = self.Rest().Ok("DELETE", self.Api("v4/room/" + TalkChannelEsc(conversation) + "/participants/self"), .None, .None, cancel) else fault { return .Err(fault) }
+        .Ok(true)
+    }
+
+    fn AvatarOf(self, user String) String {
+        return self.Server() + "/index.php/avatar/" + TalkChannelEsc(user) + "/64" if user != "" else ""
+    }
+
+    fn Download(self, attachment messaging.Attachment, cancel streams.Cancellable) Result<values.Octets, values.Fault> {
+        if attachment.Url() == "" return .Ok(values.NoOctets())
+        const got = self.Rest().Http().Send("GET", attachment.Url(), .None, values.NoOctets(), cells.NullMap<String, String>(), cancel) else fault { return .Err(fault) }
+        const r = got.Clone()
+        if !r.Ok() return .Ok(values.NoOctets())
+        return .Ok(r.Body())
+    }
+}
+
+fn NoTalkChannel() TalkChannel { TalkChannel { base = messaging.NoChannel() cell = cells.NullCell<talkChannelData>() } }
+
+fn talkChannelFields() talkChannelData {
+
+    talkChannelData {
+        account = .None
+        rest = NoRest()
+        server = ""
+    }
+}
+
+fn freshTalkChannel() TalkChannel {
+    const cell0 = cells.NewCell(talkChannelFields())
+    TalkChannel { base = messaging.FreshChannel() cell = cell0 }
+}
+
+struct weakTalkChannel {
+    base messaging.WeakChannel
+    cell cells.Cell<talkChannelData>
+
+    fn Clone(self) weakTalkChannel { weakTalkChannel { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Get(self) TalkChannel { TalkChannel { base = self.base.Get() cell = self.cell.Clone() } }
+}
+
+fn weakTalkChannelOf(channel TalkChannel) weakTalkChannel { weakTalkChannel { base = channel.base.Weak() cell = channel.cell.Clone() } }
+
+/// Gives the channel its own operations, which do not keep it alive.
+fn implementTalkChannel(channel TalkChannel) void {
+    const owner = weakTalkChannelOf(channel)
+    const owner2 = weakTalkChannelOf(channel)
+    const owner3 = weakTalkChannelOf(channel)
+    var actions = messaging.NewChannelActions(
+        fn(cancel streams.Cancellable) Result<cells.List<messaging.Conversation>, values.Fault> capture($owner) { owner.Get().Conversations(cancel) },
+        fn(conversation String, after Option<String>, limit i32, cancel streams.Cancellable) Result<cells.List<messaging.Message>, values.Fault> capture($owner2) { owner2.Get().Messages(conversation, after, limit, cancel) },
+        fn(conversation String, text String, replyTo Option<String>, cancel streams.Cancellable) Result<messaging.Message, values.Fault> capture($owner3) { owner3.Get().Send(conversation, text, replyTo, cancel) }
+    )
+    const owner4 = weakTalkChannelOf(channel)
+    actions.Upload = .Some(fn(conversation String, file platform.File, caption String, cancel streams.Cancellable) Result<messaging.Message, values.Fault> capture($owner4) { owner4.Get().Upload(conversation, file, caption, cancel) })
+    const owner5 = weakTalkChannelOf(channel)
+    actions.MarkRead = .Some(fn(conversation String, message String, cancel streams.Cancellable) Result<bool, values.Fault> capture($owner5) { owner5.Get().MarkRead(conversation, message, cancel) })
+    const owner6 = weakTalkChannelOf(channel)
+    actions.Edit = .Some(fn(conversation String, message String, text String, cancel streams.Cancellable) Result<bool, values.Fault> capture($owner6) { owner6.Get().Edit(conversation, message, text, cancel) })
+    const owner7 = weakTalkChannelOf(channel)
+    actions.Remove = .Some(fn(conversation String, message String, cancel streams.Cancellable) Result<bool, values.Fault> capture($owner7) { owner7.Get().Remove(conversation, message, cancel) })
+    const owner8 = weakTalkChannelOf(channel)
+    actions.React = .Some(fn(conversation String, message String, emoji String, add bool, cancel streams.Cancellable) Result<bool, values.Fault> capture($owner8) { owner8.Get().React(conversation, message, emoji, add, cancel) })
+    const owner9 = weakTalkChannelOf(channel)
+    actions.Start = .Some(fn(peer String, cancel streams.Cancellable) Result<String, values.Fault> capture($owner9) { owner9.Get().Start(peer, cancel) })
+    const owner10 = weakTalkChannelOf(channel)
+    actions.Download = .Some(fn(attachment messaging.Attachment, cancel streams.Cancellable) Result<values.Octets, values.Fault> capture($owner10) { owner10.Get().Download(attachment, cancel) })
+    const owner11 = weakTalkChannelOf(channel)
+    actions.SearchPeople = .Some(fn(query String, cancel streams.Cancellable) Result<cells.List<messaging.Peer>, values.Fault> capture($owner11) { owner11.Get().SearchPeople(query, cancel) })
+    const owner12 = weakTalkChannelOf(channel)
+    actions.Wait = .Some(fn(conversation String, after String, cancel streams.Cancellable) Result<bool, values.Fault> capture($owner12) { owner12.Get().Wait(conversation, after, cancel) })
+    channel.base.Implement($actions)
+}
+
+fn NewTalkChannel(account sinty.Account) TalkChannel {
+    const made = freshTalkChannel()
+    implementTalkChannel(made)
+    made.base.SetIdValue("talk:" + account.Id())
+    made.base.SetProviderId("talk")
+    made.SetAccount(account)
+    made.base.SetAccountId(account.Id())
+    made.base.SetTitle(account.DisplayName())
+    made.base.SetIconName("singularity-account-nextcloud-symbolic")
+    made.SetServer(account.Server())
+    while strings.EndsWith(made.Server(), "/") {
+        made.SetServer(cells.Substring(made.Server(), 0, cells.Length(made.Server()) - 1))
+    }
+    made.base.SetSelfId(cells.Or(account.GetEndpoint("dav-user"), account.Identity()))
+    made.base.SetFeatures((((((1 | 2) | 4) | 8) | 16) | 32) | 64)
+    made.base.SetRealtime(messaging.Realtime.LongPoll)
+    made.base.SetPollSeconds(30)
+    made.SetRest(NewRest(account))
+    made.Rest().Header("OCS-APIRequest", "true")
+    made
+}
+
+@threadlocal
+var talkChannelHiddenKept cells.List<String> = cells.TextsOf(["reaction", "reaction_deleted", "reaction_revoked", "message_deleted", "message_edited", "poll_voted"])
+
+fn TalkChannelHidden() cells.List<String> { talkChannelHiddenKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+fn TalkChannelData(r RestReply) jsondoc.Node {
+    const ocs = RestObj(r.Object(), "ocs")
+    if ocs.IsNull() || !ocs.HasMember("data") return jsondoc.NoNode()
+    return ocs.GetMember("data")
+}
+
+fn TalkChannelEsc(s String) String {
+    return platform.UriEscape(s, "", false)
+}
+
+fn TalkChannelPathEscape(path String) String {
+    const sb = cells.NewWriter()
+    for part in cells.Split(path, "/", 0).Items() {
+        if sb.Len() > 0 {
+            sb.AppendChar(47)
+        }
+        sb.Append(platform.UriEscape(part, "", false))
+    }
+    return sb.Text()
+}

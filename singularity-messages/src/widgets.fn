@@ -1,0 +1,874 @@
+package main
+
+import sinty.cells
+import sinty.drawing
+import sinty.fibers
+import sinty.i18n
+import sinty.messaging
+import sinty.numeric
+import sinty.platform
+import sinty.values
+import sit
+import sit.gio
+import std.format
+import std.text as strings
+
+struct messageRowPreview {
+    a messaging.Attachment
+    target sit.Button
+}
+
+struct cachedData {
+    texture Option<sit.Texture>
+    stamp u64
+    checked i64
+}
+
+struct Cached implements cells.Handle<Cached> {
+    cell cells.Cell<cachedData>
+
+    fn Clone(self) Cached { Cached { cell = self.cell.Clone() } }
+
+    fn Same(self, other Cached) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Texture(self) sit.Texture { cells.Read(self.cell, fn(data cachedData) sit.Texture { values.Must(data.texture) }) }
+
+    fn SetTexture(self, value sit.Texture) void { self.cell.Edit(fn(&data cachedData) void capture(value) { data.texture = .Some(value) }) }
+
+    fn Stamp(self) u64 { cells.Read(self.cell, fn(data cachedData) u64 { data.stamp }) }
+
+    fn SetStamp(self, value u64) void { self.cell.Edit(fn(&data cachedData) void capture(value) { data.stamp = value }) }
+
+    fn Checked(self) i64 { cells.Read(self.cell, fn(data cachedData) i64 { data.checked }) }
+
+    fn SetChecked(self, value i64) void { self.cell.Edit(fn(&data cachedData) void capture(value) { data.checked = value }) }
+}
+
+fn NoCached() Cached { Cached { cell = cells.NullCell<cachedData>() } }
+
+fn cachedFields() cachedData {
+
+    cachedData {
+        texture = .None
+        stamp = 0
+        checked = 0
+    }
+}
+
+fn freshCached() Cached {
+
+    Cached { cell = cells.NewCell(cachedFields()) }
+}
+
+fn NewCached() Cached {
+    const made = freshCached()
+    made
+}
+
+struct chatAvatarData {
+    texture Option<sit.Texture>
+    initials String
+    seed String
+    groupIcon String
+    size i32
+    imagePath Option<String>
+}
+
+struct ChatAvatar implements cells.Handle<ChatAvatar> {
+    base sit.WidgetRef
+    cell cells.Cell<chatAvatarData>
+
+    fn Clone(self) ChatAvatar { ChatAvatar { base = self.base cell = self.cell.Clone() } }
+
+    fn Same(self, other ChatAvatar) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Texture(self) Option<sit.Texture> { cells.Read(self.cell, fn(data chatAvatarData) Option<sit.Texture> { data.texture }) }
+
+    fn SetTexture(self, value Option<sit.Texture>) void { self.cell.Edit(fn(&data chatAvatarData) void capture(value) { data.texture = value }) }
+
+    fn Initials(self) String { cells.Read(self.cell, fn(data chatAvatarData) String { strings.Copy(data.initials) }) }
+
+    fn SetInitials(self, value String) void { self.cell.Edit(fn(&data chatAvatarData) void capture(value) { data.initials = strings.Copy(value) }) }
+
+    fn Seed(self) String { cells.Read(self.cell, fn(data chatAvatarData) String { strings.Copy(data.seed) }) }
+
+    fn SetSeed(self, value String) void { self.cell.Edit(fn(&data chatAvatarData) void capture(value) { data.seed = strings.Copy(value) }) }
+
+    fn GroupIcon(self) String { cells.Read(self.cell, fn(data chatAvatarData) String { strings.Copy(data.groupIcon) }) }
+
+    fn SetGroupIcon(self, value String) void { self.cell.Edit(fn(&data chatAvatarData) void capture(value) { data.groupIcon = strings.Copy(value) }) }
+
+    fn Size(self) i32 { cells.Read(self.cell, fn(data chatAvatarData) i32 { data.size }) }
+
+    fn SetSize(self, value i32) void { self.cell.Edit(fn(&data chatAvatarData) void capture(value) { data.size = value }) }
+
+    fn ImagePath(self) Option<String> { cells.Read(self.cell, fn(data chatAvatarData) Option<String> { cells.CopyOption(data.imagePath) }) }
+
+    fn SetImagePath(self, value Option<String>) void { self.cell.Edit(fn(&data chatAvatarData) void capture(value) { data.imagePath = cells.CopyOption(value) }) }
+
+    fn SetPerson(self, name String, image Option<String>, group bool) void {
+        self.SetSeed(strings.Copy(name))
+        self.SetInitials(InitialsOf(name))
+        self.SetGroupIcon("system-users-symbolic" if group else "")
+        self.SetImagePath(cells.CopyOption(image))
+        self.SetTexture(.None)
+        if !image.IsNone() {
+            if ChatAvatarTextures().IsNull() {
+                SetChatAvatarTextures(cells.TextMap<Cached>(fn(value Cached) Cached { value.Clone() }))
+            }
+            const hit = values.ValueOr<Cached>(ChatAvatarTextures().Get(cells.OrEmpty(image)), NoCached())
+            if !hit.IsNull() {
+                self.SetTexture(.Some(hit.Texture()))
+            }
+            if hit.IsNull() || values.MonotonicMicros() - hit.Checked() > i64.From(5) * 1000000 {
+                const owner = self.Clone()
+                const image2 = cells.CopyOption(image)
+                fibers.Start(fn() void capture($owner, $image2) {
+                    owner.Load(cells.OrEmpty(image2))
+                })
+            }
+        }
+        self.base.QueueDraw()
+    }
+
+    fn Load(self, path String) void {
+        const hit = values.ValueOr<Cached>(ChatAvatarTextures().Get(path), NoCached())
+        const known u64 = hit.Stamp() if !hit.IsNull() else 0
+        var fresh = NoCached()
+        var failure Option<values.Fault> = .None
+        while true {
+            fresh = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_widgets:82", "function Singularity.Async.run")
+            break
+        }
+        match failure {
+            Some(e): {
+                if e.Matches("GLib.IOError.CANCELLED") return
+                discard ChatAvatarTextures().Unset(path)
+                if cells.IsText(self.ImagePath(), path) {
+                    self.SetTexture(.None)
+                    self.base.QueueDraw()
+                }
+                return
+            }
+            None: {}
+        }
+        if fresh.IsNull() {
+            if !hit.IsNull() {
+                hit.SetChecked(values.MonotonicMicros())
+            }
+            return
+        }
+        fresh.SetChecked(values.MonotonicMicros())
+        ChatAvatarTextures().Set(strings.Copy(path), fresh.Clone())
+        if !cells.IsText(self.ImagePath(), path) return
+        self.SetTexture(.Some(fresh.Texture()))
+        self.base.QueueDraw()
+    }
+
+    fn Measure(self, o sit.Orientation, forSize i32, &minimum i32, &natural i32, &mb i32, &nb i32) void {
+        natural = self.Size()
+        minimum = (natural + 0)
+        nb = -1
+        mb = (nb + 0)
+    }
+
+    fn Snapshot(self, snap sit.Snapshot) void {
+        const s = f64.From(numeric.MinInt(self.base.GetWidth(), self.base.GetHeight()))
+        const rect Option<sit.WidgetBounds> = .Some(sit.WidgetBounds { X = values.Single(values.Single(f64.From(self.base.GetWidth()) - s) / 2.0) Y = values.Single(values.Single(f64.From(self.base.GetHeight()) - s) / 2.0) Width = s Height = s })
+        const outline = rect
+        const radius = values.Single(s / 2.0)
+        const clip =
+        unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_widgets:120", "PushRoundedClip wants x f64, y f64, width f64, height f64, radius f64")
+        if !self.Texture().IsNone() {
+            const tw = f64.From(values.Must(self.Texture()).GetWidth())
+            const th = f64.From(values.Must(self.Texture()).GetHeight())
+            const scale = values.Single(numeric.Max(values.Single(s / tw), values.Single(s / th)))
+            const tr Option<sit.WidgetBounds> = .Some(sit.WidgetBounds { X = rect.X + values.Single(values.Single(s - values.Single(tw * scale)) / 2.0) Y = rect.Y + values.Single(values.Single(s - values.Single(th * scale)) / 2.0) Width = values.Single(tw * scale) Height = values.Single(th * scale) })
+            snap.AppendScaledTexture(values.Must(self.Texture()), sit.CanvasFilter.Bilinear, tr.X, tr.Y, tr.Width, tr.Height)
+        } else {
+            if self.Initials() == "" {
+                const bg = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
+                const parsed = sit.ParseRgba(ChatAvatarColors().At(values.IntOfU32(values.Hash(self.Seed()) % values.UintOfI32(ChatAvatarColors().Size()))))
+                match parsed {
+                    Some(color): { bg = color }
+                    None: {}
+                }
+                discard parsed.IsSome()
+                snap.AppendColor(bg, rect.X, rect.Y, rect.Width, rect.Height)
+                const theme = sit.IconThemeGetForDisplay(self.base.GetDisplay())
+                const glyph = values.IntOfF64(values.Single(s * 0.550000011920929))
+                const icon = theme.LookupIcon(self.GroupIcon() if self.GroupIcon() != "" else "avatar-default-symbolic", unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_widgets:132", "null for [String]"), glyph, 1, sit.TextDirection.None, 0)
+                const white = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
+                const parsed2 = sit.ParseRgba("#ffffff")
+                match parsed2 {
+                    Some(color2): { white = color2 }
+                    None: {}
+                }
+                discard parsed2.IsSome()
+                snap.Save()
+                const area = sit.WidgetPoint { X = 0.0 Y = 0.0 }
+                snap.Translate(area.X, area.Y)
+                unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_widgets:137", "call Sit.SymbolicPaintable.snapshot_symbolic on Sit.IconPaintable")
+                snap.Restore()
+            } else {
+                const bg = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
+                const parsed = sit.ParseRgba(ChatAvatarColors().At(values.IntOfU32(values.Hash(self.Seed()) % values.UintOfI32(ChatAvatarColors().Size()))))
+                match parsed {
+                    Some(color): { bg = color }
+                    None: {}
+                }
+                discard parsed.IsSome()
+                snap.AppendColor(bg, rect.X, rect.Y, rect.Width, rect.Height)
+                const layout = self.base.CreatePangoLayout(self.Initials())
+                const fd = drawing.NewFontSpec()
+                fd.SetWeight(sit.FontWeight.Bold)
+                fd.SetAbsoluteSize(s * 0.38 * f64.From(1024))
+                layout.SetFont(fd)
+                var lw = 0
+                var lh = 0
+                const size = layout.PixelSize()
+                lw = size.Width
+                lh = size.Height
+                snap.Save()
+                const area = sit.WidgetPoint { X = 0.0 Y = 0.0 }
+                snap.Translate(area.X, area.Y)
+                const white = sit.Rgba { Red = 0.0 Green = 0.0 Blue = 0.0 Alpha = 0.0 }
+                const parsed2 = sit.ParseRgba("#ffffff")
+                match parsed2 {
+                    Some(color2): { white = color2 }
+                    None: {}
+                }
+                discard parsed2.IsSome()
+                snap.AppendLayout(layout, white)
+                snap.Restore()
+            }
+        }
+        snap.Pop()
+    }
+}
+
+fn NoChatAvatar() ChatAvatar { ChatAvatar { base = sit.NoWidget() cell = cells.NullCell<chatAvatarData>() } }
+
+fn chatAvatarFields() chatAvatarData {
+
+    chatAvatarData {
+        texture = .None
+        initials = ""
+        seed = ""
+        groupIcon = ""
+        size = 0
+        imagePath = .None
+    }
+}
+
+fn freshChatAvatar() ChatAvatar {
+    const base = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_src_widgets.vala", "base widget Sit.Widget")
+    ChatAvatar { base = base cell = cells.NewCell(chatAvatarFields()) }
+}
+
+fn NewChatAvatar(size i32) ChatAvatar {
+    const made = freshChatAvatar()
+    made.SetSize(size)
+    made.base.AddCssClass("messages-avatar")
+    made
+}
+
+@threadlocal
+var chatAvatarColorsKept cells.List<String> = cells.TextsOf(["#3584e4", "#2190a4", "#3a944a", "#c88800", "#ed5b00", "#e62d42", "#d56199", "#9141ac", "#6f8396", "#986a44"])
+
+fn ChatAvatarColors() cells.List<String> { chatAvatarColorsKept.With(fn(value cells.List<String>) cells.List<String> { value.Clone() }) }
+
+@threadlocal
+var chatAvatarTexturesKept cells.Map<String, Cached> = cells.NullMap<String, Cached>()
+
+fn ChatAvatarTextures() cells.Map<String, Cached> { chatAvatarTexturesKept.With(fn(value cells.Map<String, Cached>) cells.Map<String, Cached> { value.Clone() }) }
+
+fn SetChatAvatarTextures(fresh cells.Map<String, Cached>) void {
+    chatAvatarTexturesKept.Edit(fn(&value cells.Map<String, Cached>) void capture(fresh) { value = fresh.Clone() })
+}
+
+struct conversationRowData {
+    avatar ChatAvatar
+    serviceValue Option<sit.Image>
+    title Option<sit.Label>
+    whenValue Option<sit.Label>
+    preview Option<sit.Label>
+    count Option<sit.Label>
+    muted Option<sit.Image>
+    pin Option<sit.Image>
+    entry Entry
+}
+
+struct ConversationRow implements cells.Handle<ConversationRow> {
+    native Option<sit.ListBoxRow>
+    cell cells.Cell<conversationRowData>
+
+    fn Clone(self) ConversationRow { ConversationRow { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other ConversationRow) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn base(self) sit.ListBoxRow { values.Must(self.native) }
+
+    fn Avatar(self) ChatAvatar { cells.Read(self.cell, fn(data conversationRowData) ChatAvatar { data.avatar.Clone() }) }
+
+    fn SetAvatar(self, value ChatAvatar) void { self.cell.Edit(fn(&data conversationRowData) void capture(value) { data.avatar = value.Clone() }) }
+
+    fn Service(self) sit.Image { cells.Read(self.cell, fn(data conversationRowData) sit.Image { values.Must(data.serviceValue) }) }
+
+    fn SetService(self, value sit.Image) void { self.cell.Edit(fn(&data conversationRowData) void capture(value) { data.serviceValue = .Some(value) }) }
+
+    fn Title(self) sit.Label { cells.Read(self.cell, fn(data conversationRowData) sit.Label { values.Must(data.title) }) }
+
+    fn SetTitle(self, value sit.Label) void { self.cell.Edit(fn(&data conversationRowData) void capture(value) { data.title = .Some(value) }) }
+
+    fn When(self) sit.Label { cells.Read(self.cell, fn(data conversationRowData) sit.Label { values.Must(data.whenValue) }) }
+
+    fn SetWhen(self, value sit.Label) void { self.cell.Edit(fn(&data conversationRowData) void capture(value) { data.whenValue = .Some(value) }) }
+
+    fn Preview(self) sit.Label { cells.Read(self.cell, fn(data conversationRowData) sit.Label { values.Must(data.preview) }) }
+
+    fn SetPreview(self, value sit.Label) void { self.cell.Edit(fn(&data conversationRowData) void capture(value) { data.preview = .Some(value) }) }
+
+    fn Count(self) sit.Label { cells.Read(self.cell, fn(data conversationRowData) sit.Label { values.Must(data.count) }) }
+
+    fn SetCount(self, value sit.Label) void { self.cell.Edit(fn(&data conversationRowData) void capture(value) { data.count = .Some(value) }) }
+
+    fn Muted(self) sit.Image { cells.Read(self.cell, fn(data conversationRowData) sit.Image { values.Must(data.muted) }) }
+
+    fn SetMuted(self, value sit.Image) void { self.cell.Edit(fn(&data conversationRowData) void capture(value) { data.muted = .Some(value) }) }
+
+    fn Pin(self) sit.Image { cells.Read(self.cell, fn(data conversationRowData) sit.Image { values.Must(data.pin) }) }
+
+    fn SetPin(self, value sit.Image) void { self.cell.Edit(fn(&data conversationRowData) void capture(value) { data.pin = .Some(value) }) }
+
+    fn Entry(self) Entry { cells.Read(self.cell, fn(data conversationRowData) Entry { data.entry.Clone() }) }
+
+    fn SetEntry(self, value Entry) void { self.cell.Edit(fn(&data conversationRowData) void capture(value) { data.entry = value.Clone() }) }
+
+    fn SetPinned(self, pinned bool) void {
+        self.Pin().SetVisible(pinned)
+    }
+
+    fn Bind(self, e Entry, image Option<String>) void {
+        self.SetEntry(e.Clone())
+        const c = e.Conversation()
+        self.Title().SetLabel(c.Title() if c.Title() != "" else i18n.TrIn("singularity-messages", "Conversation"))
+        self.Avatar().SetPerson(c.Title(), image, c.Kind() != messaging.ConversationKind.Direct)
+        self.Service().SetFromIconName(e.Channel().IconName())
+        self.Service().SetTooltipText(e.Channel().Title())
+        self.When().SetLabel(FormatWhen(c.Activity()))
+        var p = c.LastPreview()
+        if c.LastAuthor() != "" && (c.Kind() != messaging.ConversationKind.Direct || c.LastAuthor() == i18n.TrIn("singularity-messages", "You")) {
+            p = c.LastAuthor() + ": " + p
+        }
+        self.Preview().SetLabel(p)
+        self.Count().SetVisible(c.Unread() > 0)
+        if c.Counts() {
+            self.Count().RemoveCssClass("quiet")
+        } else {
+            self.Count().AddCssClass("quiet")
+        }
+        if c.Mentioned() {
+            self.Count().SetLabel("@")
+        } else {
+            if c.Unread() > 99 {
+                self.Count().SetLabel("99+")
+            } else {
+                self.Count().SetLabel(format.I32(c.Unread()))
+            }
+        }
+        self.Muted().SetVisible(c.Muted())
+        if c.Unread() > 0 {
+            self.base().AddCssClass("unread")
+        } else {
+            self.base().RemoveCssClass("unread")
+        }
+        const a11y = i18n.Fill3(i18n.TrIn("singularity-messages", "%s, %d unread, %s"), self.Title().GetLabel(), format.I32(c.Unread()), p) if c.Unread() > 0 else self.Title().GetLabel() + ", " + p
+        self.base().UpdateProperty(sit.AccessibleProperty.Label, sit.AccessibleString(a11y))
+    }
+}
+
+fn NoConversationRow() ConversationRow { ConversationRow { native = .None cell = cells.NullCell<conversationRowData>() } }
+
+fn conversationRowFields() conversationRowData {
+
+    conversationRowData {
+        avatar = NoChatAvatar()
+        serviceValue = .None
+        title = .None
+        whenValue = .None
+        preview = .None
+        count = .None
+        muted = .None
+        pin = .None
+        entry = NoEntry()
+    }
+}
+
+fn freshConversationRow() ConversationRow {
+    const base = sit.NewListBoxRow()
+    ConversationRow { native = .Some(base) cell = cells.NewCell(conversationRowFields()) }
+}
+
+fn NewConversationRow() ConversationRow {
+    const made = freshConversationRow()
+    made.base().AddCssClass("messages-conversation-row")
+    const box = sit.NewBox(sit.Orientation.Horizontal, 10)
+    box.SetMarginTop(7)
+    box.SetMarginBottom(7)
+    box.SetMarginStart(10)
+    box.SetMarginEnd(10)
+    const overlay = sit.NewOverlay()
+    made.SetAvatar(NewChatAvatar(40))
+    overlay.SetChild(made.Avatar().base)
+    made.SetService(sit.NewImage())
+    made.Service().SetPixelSize(12)
+    made.Service().SetHalign(sit.Align.End)
+    made.Service().SetValign(sit.Align.End)
+    made.Service().AddCssClass("messages-service-badge")
+    overlay.AddOverlay(made.Service())
+    overlay.SetValign(sit.Align.Center)
+    box.Append(overlay)
+    const textsValue = sit.NewBox(sit.Orientation.Vertical, 2)
+    textsValue.SetHexpand(true)
+    textsValue.SetValign(sit.Align.Center)
+    const head = sit.NewBox(sit.Orientation.Horizontal, 6)
+    made.SetTitle(sit.NewLabel(""))
+    made.Title().SetXalign(0)
+    made.Title().SetHexpand(true)
+    made.Title().SetEllipsize(sit.EllipsizeMode.End)
+    made.Title().AddCssClass("messages-row-title")
+    head.Append(made.Title())
+    made.SetMuted(sit.NewImageFromIconName("notifications-disabled-symbolic"))
+    made.Muted().SetPixelSize(12)
+    made.Muted().AddCssClass("dim-label")
+    made.Muted().SetTooltipText(i18n.TrIn("singularity-messages", "Muted"))
+    head.Append(made.Muted())
+    made.SetPin(sit.NewImageFromIconName("view-pin-symbolic"))
+    made.Pin().SetPixelSize(12)
+    made.Pin().AddCssClass("dim-label")
+    made.Pin().SetTooltipText(i18n.TrIn("singularity-messages", "Pinned"))
+    made.Pin().SetVisible(false)
+    head.Append(made.Pin())
+    made.SetWhen(sit.NewLabel(""))
+    made.When().AddCssClass("dim-label")
+    made.When().AddCssClass("caption")
+    made.When().AddCssClass("numeric")
+    head.Append(made.When())
+    textsValue.Append(head)
+    const foot = sit.NewBox(sit.Orientation.Horizontal, 6)
+    made.SetPreview(sit.NewLabel(""))
+    made.Preview().SetXalign(0)
+    made.Preview().SetHexpand(true)
+    made.Preview().SetEllipsize(sit.EllipsizeMode.End)
+    made.Preview().SetSingleLineMode(true)
+    made.Preview().AddCssClass("dim-label")
+    foot.Append(made.Preview())
+    made.SetCount(sit.NewLabel(""))
+    made.Count().AddCssClass("messages-unread")
+    made.Count().SetValign(sit.Align.Center)
+    foot.Append(made.Count())
+    textsValue.Append(foot)
+    box.Append(textsValue)
+    made.base().SetChild(box)
+    made
+}
+
+struct dayRowData {
+    made bool
+}
+
+struct DayRow implements cells.Handle<DayRow> {
+    native Option<sit.ListBoxRow>
+    cell cells.Cell<dayRowData>
+
+    fn Clone(self) DayRow { DayRow { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other DayRow) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn base(self) sit.ListBoxRow { values.Must(self.native) }
+}
+
+fn NoDayRow() DayRow { DayRow { native = .None cell = cells.NullCell<dayRowData>() } }
+
+fn dayRowFields() dayRowData {
+
+    dayRowData {
+        made = true
+    }
+}
+
+fn freshDayRow() DayRow {
+    const base = sit.NewListBoxRow()
+    DayRow { native = .Some(base) cell = cells.NewCell(dayRowFields()) }
+}
+
+fn NewDayRow(stamp i64) DayRow {
+    const made = freshDayRow()
+    made.base().SetActivatable(false)
+    made.base().SetSelectable(false)
+    made.base().SetFocusable(false)
+    const l = sit.NewLabel(FormatDay(stamp))
+    l.AddCssClass("messages-day")
+    l.SetHalign(sit.Align.Center)
+    l.SetMarginTop(12)
+    l.SetMarginBottom(6)
+    made.base().SetChild(l)
+    made
+}
+
+struct messageRowData {
+    authorAvatar ChatAvatar
+    authorShown bool
+    previewItems cells.List<messaging.Attachment>
+    previewTargets cells.List<sit.Button>
+    message messaging.Message
+    reactEvent cells.Signal<String>
+    openAttachmentEvent cells.Signal<messaging.Attachment>
+    retryEvent cells.Signal<bool>
+    previewEvent cells.Signal<messageRowPreview>
+}
+
+struct MessageRow implements cells.Handle<MessageRow> {
+    native Option<sit.ListBoxRow>
+    cell cells.Cell<messageRowData>
+
+    fn Clone(self) MessageRow { MessageRow { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other MessageRow) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn base(self) sit.ListBoxRow { values.Must(self.native) }
+
+    fn AuthorAvatar(self) ChatAvatar { cells.Read(self.cell, fn(data messageRowData) ChatAvatar { data.authorAvatar.Clone() }) }
+
+    fn SetAuthorAvatar(self, value ChatAvatar) void { self.cell.Edit(fn(&data messageRowData) void capture(value) { data.authorAvatar = value.Clone() }) }
+
+    fn AuthorShown(self) bool { cells.Read(self.cell, fn(data messageRowData) bool { data.authorShown }) }
+
+    fn SetAuthorShown(self, value bool) void { self.cell.Edit(fn(&data messageRowData) void capture(value) { data.authorShown = value }) }
+
+    fn PreviewItems(self) cells.List<messaging.Attachment> { cells.Read(self.cell, fn(data messageRowData) cells.List<messaging.Attachment> { data.previewItems.Clone() }) }
+
+    fn SetPreviewItems(self, value cells.List<messaging.Attachment>) void { self.cell.Edit(fn(&data messageRowData) void capture(value) { data.previewItems = value.Clone() }) }
+
+    fn PreviewTargets(self) cells.List<sit.Button> { cells.Read(self.cell, fn(data messageRowData) cells.List<sit.Button> { data.previewTargets.Clone() }) }
+
+    fn SetPreviewTargets(self, value cells.List<sit.Button>) void { self.cell.Edit(fn(&data messageRowData) void capture(value) { data.previewTargets = value.Clone() }) }
+
+    fn Message(self) messaging.Message { cells.Read(self.cell, fn(data messageRowData) messaging.Message { data.message.Clone() }) }
+
+    fn SetMessage(self, value messaging.Message) void { self.cell.Edit(fn(&data messageRowData) void capture(value) { data.message = value.Clone() }) }
+
+    fn OnReact(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data messageRowData) cells.Signal<String> { data.reactEvent.Clone() }).Connect($handler) }
+
+    fn EmitReact(self, emoji String) void { cells.Read(self.cell, fn(data messageRowData) cells.Signal<String> { data.reactEvent.Clone() }).Emit(emoji) }
+
+    fn ForgetReact(self, id u64) void { cells.Read(self.cell, fn(data messageRowData) cells.Signal<String> { data.reactEvent.Clone() }).Disconnect(id) }
+
+    fn OnOpenAttachment(self, $handler fn(messaging.Attachment) void) u64 { cells.Read(self.cell, fn(data messageRowData) cells.Signal<messaging.Attachment> { data.openAttachmentEvent.Clone() }).Connect($handler) }
+
+    fn EmitOpenAttachment(self, a messaging.Attachment) void { cells.Read(self.cell, fn(data messageRowData) cells.Signal<messaging.Attachment> { data.openAttachmentEvent.Clone() }).Emit(a) }
+
+    fn ForgetOpenAttachment(self, id u64) void { cells.Read(self.cell, fn(data messageRowData) cells.Signal<messaging.Attachment> { data.openAttachmentEvent.Clone() }).Disconnect(id) }
+
+    fn OnRetry(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data messageRowData) cells.Signal<bool> { data.retryEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitRetry(self) void { cells.Read(self.cell, fn(data messageRowData) cells.Signal<bool> { data.retryEvent.Clone() }).Emit(true) }
+
+    fn ForgetRetry(self, id u64) void { cells.Read(self.cell, fn(data messageRowData) cells.Signal<bool> { data.retryEvent.Clone() }).Disconnect(id) }
+
+    fn OnPreview(self, $handler fn(messaging.Attachment, sit.Button) void) u64 { cells.Read(self.cell, fn(data messageRowData) cells.Signal<messageRowPreview> { data.previewEvent.Clone() }).Connect(fn(value messageRowPreview) void capture($handler) { handler(value.a, value.target) }) }
+
+    fn EmitPreview(self, a messaging.Attachment, target sit.Button) void { cells.Read(self.cell, fn(data messageRowData) cells.Signal<messageRowPreview> { data.previewEvent.Clone() }).Emit(messageRowPreview { a = a.Clone() target = target }) }
+
+    fn ForgetPreview(self, id u64) void { cells.Read(self.cell, fn(data messageRowData) cells.Signal<messageRowPreview> { data.previewEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data messageRowData) cells.Signal<String> { data.reactEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data messageRowData) cells.Signal<messaging.Attachment> { data.openAttachmentEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data messageRowData) cells.Signal<bool> { data.retryEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data messageRowData) cells.Signal<messageRowPreview> { data.previewEvent.Clone() }).Disconnect(id)
+    }
+
+    fn SetAuthorImage(self, path Option<String>) void {
+        if !self.AuthorAvatar().IsNull() && self.AuthorShown() {
+            self.AuthorAvatar().SetPerson(self.Message().AuthorName(), path, false)
+        }
+    }
+
+    fn AttachmentWidget(self, a messaging.Attachment) sit.WidgetRef {
+        const btn = sit.NewButton()
+        btn.AddCssClass("messages-attachment")
+        const box = sit.NewBox(sit.Orientation.Horizontal, 8)
+        const icon = sit.NewImageFromGicon(unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_widgets:416", "function GLib.ContentType.get_icon"))
+        icon.SetPixelSize(32)
+        box.Append(icon)
+        const textsValue = sit.NewBox(sit.Orientation.Vertical, 0)
+        const name = sit.NewLabel(a.Name() if a.Name() != "" else i18n.TrIn("singularity-messages", "Attachment"))
+        name.SetXalign(0)
+        name.SetEllipsize(sit.EllipsizeMode.Middle)
+        name.SetMaxWidthChars(32)
+        textsValue.Append(name)
+        if a.Size() > 0 {
+            const size = sit.NewLabel(gio.FormatSize(values.UlongOfI64(a.Size())))
+            size.SetXalign(0)
+            size.AddCssClass("dim-label")
+            size.AddCssClass("caption")
+            textsValue.Append(size)
+        }
+        box.Append(textsValue)
+        btn.SetChild(box)
+        btn.SetTooltipText(i18n.Fill1(i18n.TrIn("singularity-messages", "Open %s"), name.GetLabel()))
+        const owner = self.Clone()
+        const a2 = a.Clone()
+        discard btn.OnClicked(fn() void capture($owner, $a2) {
+            owner.EmitOpenAttachment(a2)
+        })
+        if MessageRowIsImage(a) {
+            self.PreviewItems().Add(a.Clone())
+            self.PreviewTargets().Add(btn)
+        }
+        return btn.AsWidget()
+    }
+
+    fn RequestPreviews(self) void {
+        for i in range(0, self.PreviewItems().Size(), 1) {
+            self.EmitPreview(self.PreviewItems().At(i), self.PreviewTargets().At(i))
+        }
+    }
+}
+
+fn NoMessageRow() MessageRow { MessageRow { native = .None cell = cells.NullCell<messageRowData>() } }
+
+fn messageRowFields() messageRowData {
+
+    messageRowData {
+        authorAvatar = NoChatAvatar()
+        authorShown = false
+        previewItems = cells.Handles<messaging.Attachment>()
+        previewTargets = cells.NewList<sit.Button>(fn(value sit.Button) sit.Button { value }, fn(left sit.Button, right sit.Button) bool { false })
+        message = messaging.NoMessage()
+        reactEvent = cells.NewSignal<String>()
+        openAttachmentEvent = cells.NewSignal<messaging.Attachment>()
+        retryEvent = cells.NewSignal<bool>()
+        previewEvent = cells.NewSignal<messageRowPreview>()
+    }
+}
+
+fn freshMessageRow() MessageRow {
+    const base = sit.NewListBoxRow()
+    MessageRow { native = .Some(base) cell = cells.NewCell(messageRowFields()) }
+}
+
+fn NewMessageRow(m messaging.Message, showAuthor bool, group bool, avatarPath Option<String>) MessageRow {
+    const made = freshMessageRow()
+    made.SetMessage(m.Clone())
+    made.base().SetActivatable(false)
+    made.base().SetSelectable(false)
+    made.base().AddCssClass("messages-message-row")
+    if m.System() {
+        const l = sit.NewLabel(m.Text())
+        l.SetWrap(true)
+        l.SetWrapMode(sit.WrapMode.WordChar)
+        l.SetJustify(sit.Justification.Center)
+        l.AddCssClass("messages-system")
+        l.SetMarginTop(4)
+        l.SetMarginBottom(4)
+        l.SetMarginStart(40)
+        l.SetMarginEnd(40)
+        made.base().SetChild(l)
+        return made
+    }
+    const line = sit.NewBox(sit.Orientation.Horizontal, 8)
+    line.SetMarginStart(14)
+    line.SetMarginEnd(14)
+    line.SetMarginTop(6 if showAuthor else 1)
+    line.SetMarginBottom(1)
+    if group && !m.Outgoing() {
+        const av = NewChatAvatar(28)
+        av.base.SetValign(sit.Align.End)
+        av.SetPerson(m.AuthorName(), cells.CopyOption(avatarPath) if showAuthor else .None, false)
+        av.base.SetOpacity(1.0 if showAuthor else 0.0)
+        made.SetAuthorAvatar(av.Clone())
+        made.SetAuthorShown(showAuthor)
+        line.Append(av.base)
+    }
+    const column = sit.NewBox(sit.Orientation.Vertical, 2)
+    column.SetHalign(sit.Align.End if m.Outgoing() else sit.Align.Start)
+    column.SetHexpand(true)
+    if showAuthor && group && !m.Outgoing() && m.AuthorName() != "" {
+        const who = sit.NewLabel(m.AuthorName())
+        who.SetXalign(0)
+        who.AddCssClass("messages-author")
+        who.SetMarginStart(10)
+        column.Append(who)
+    }
+    const bubble = sit.NewBox(sit.Orientation.Vertical, 4)
+    bubble.AddCssClass("messages-bubble")
+    bubble.AddCssClass("outgoing" if m.Outgoing() else "incoming")
+    if m.Deleted() {
+        bubble.AddCssClass("deleted")
+    }
+    if m.ReplyPreview() != "" && !m.Deleted() {
+        const quote = sit.NewLabel(m.ReplyPreview())
+        quote.SetXalign(0)
+        quote.SetEllipsize(sit.EllipsizeMode.End)
+        quote.SetMaxWidthChars(48)
+        quote.AddCssClass("messages-quote")
+        bubble.Append(quote)
+    }
+    if !m.Deleted() {
+        for a in m.Attachments().Items() {
+            bubble.Append(made.AttachmentWidget(a))
+        }
+    }
+    const body = i18n.TrIn("singularity-messages", "This message was deleted") if m.Deleted() else m.Text()
+    if body != "" {
+        const text = sit.NewLabel(body)
+        text.SetXalign(0)
+        text.SetWrap(true)
+        text.SetWrapMode(sit.WrapMode.WordChar)
+        text.SetMaxWidthChars(60)
+        text.SetSelectable(true)
+        text.SetCanFocus(false)
+        text.AddCssClass("messages-text")
+        bubble.Append(text)
+    }
+    const meta = sit.NewBox(sit.Orientation.Horizontal, 4)
+    meta.SetHalign(sit.Align.End)
+    if m.Edited() && !m.Deleted() {
+        const ed = sit.NewLabel(i18n.TrIn("singularity-messages", "edited"))
+        ed.AddCssClass("messages-meta")
+        meta.Append(ed)
+    }
+    const time = sit.NewLabel(platform.DateTimeFromUnixLocal(m.Time()).Format("%H:%M") if m.Time() > 0 else "")
+    time.AddCssClass("messages-meta")
+    time.AddCssClass("numeric")
+    meta.Append(time)
+    if m.Outgoing() && m.State() != messaging.MessageState.Sent {
+        const st = sit.NewImageFromIconName("content-loading-symbolic" if m.State() == messaging.MessageState.Pending else "dialog-error-symbolic")
+        st.SetPixelSize(12)
+        st.SetTooltipText(i18n.TrIn("singularity-messages", "Sending") if m.State() == messaging.MessageState.Pending else i18n.TrIn("singularity-messages", "Not sent"))
+        st.AddCssClass("messages-meta")
+        if m.State() == messaging.MessageState.Failed {
+            st.AddCssClass("error")
+        }
+        meta.Append(st)
+    }
+    bubble.Append(meta)
+    column.Append(bubble)
+    if m.State() == messaging.MessageState.Failed {
+        const again = sit.NewButtonWithLabel(i18n.TrIn("singularity-messages", "Not sent. Try Again"))
+        again.AddCssClass("flat")
+        again.AddCssClass("messages-retry")
+        again.SetHalign(sit.Align.End)
+        const owner = made.Clone()
+        discard again.OnClicked(fn() void capture($owner) {
+            owner.EmitRetry()
+        })
+        column.Append(again)
+    }
+    if m.Reactions().Size() > 0 {
+        const chips = sit.NewBox(sit.Orientation.Horizontal, 4)
+        chips.SetHalign(sit.Align.End if m.Outgoing() else sit.Align.Start)
+        const table = m.Reactions()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            const chip = sit.NewToggleButtonWithLabel(key + " " + format.I32(entry))
+            chip.SetActive(m.OwnReactions().Has(key))
+            chip.AddCssClass("messages-reaction")
+            const emoji = strings.Copy(key)
+            const owner = made.Clone()
+            const emoji2 = strings.Copy(emoji)
+            discard chip.OnClicked(fn() void capture($owner, $emoji2) {
+                owner.EmitReact(emoji2)
+            })
+            chips.Append(chip)
+        }
+        column.Append(chips)
+    }
+    line.Append(column)
+    made.base().SetChild(line)
+    const whoSaid = i18n.TrIn("singularity-messages", "You") if m.Outgoing() else m.AuthorName()
+    made.base().UpdateProperty(sit.AccessibleProperty.Label, sit.AccessibleString(whoSaid + ": " + (strings.Copy(body) if m.Deleted() else m.Preview())))
+    made
+}
+
+fn MessageRowIsImage(a messaging.Attachment) bool {
+    if strings.StartsWith(a.Mime(), "image/") return true
+    var uncertain = false
+    const typeValue = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_widgets:446", "function GLib.ContentType.guess")
+    return !uncertain && unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_widgets:447", "function GLib.ContentType.is_mime_type")
+}
+
+fn MessageRowShowPreview(btn sit.Button, texture sit.Texture) void {
+    var w = numeric.MinInt(280, texture.GetWidth())
+    var h = values.IntOfF64(f64.From(w) * f64.From(texture.GetHeight()) / f64.From(numeric.MaxInt(1, texture.GetWidth())))
+    if h > 320 {
+        h = 320
+        w = numeric.MaxInt(48, values.IntOfF64(f64.From(h) * f64.From(texture.GetWidth()) / f64.From(numeric.MaxInt(1, texture.GetHeight()))))
+    }
+    const pic = sit.NewPictureForPaintable(texture)
+    pic.SetContentFit(sit.ContentFit.Cover)
+    pic.SetCanShrink(true)
+    pic.SetSizeRequest(w, h)
+    btn.RemoveCssClass("messages-attachment")
+    btn.AddCssClass("messages-attachment-image")
+    btn.SetHalign(sit.Align.Start)
+    btn.SetOverflow(sit.Overflow.Hidden)
+    btn.SetChild(pic)
+}
+
+fn FormatWhen(stamp i64) String {
+    if stamp <= 0 return ""
+    const d = platform.DateTimeFromUnixLocal(stamp)
+    const now = platform.DateTimeNowLocal()
+    if d.GetYear() == now.GetYear() && d.GetDayOfYear() == now.GetDayOfYear() return d.Format("%H:%M")
+    const yesterday = now.AddDays(-1)
+    if d.GetYear() == yesterday.GetYear() && d.GetDayOfYear() == yesterday.GetDayOfYear() return i18n.TrIn("singularity-messages", "Yesterday")
+    if now.Difference(d) < i64.From(6) * 86400000000 return d.Format("%a")
+    if d.GetYear() == now.GetYear() return cells.Strip(d.Format("%e %b"))
+    return cells.Strip(d.Format("%e %b %Y"))
+}
+
+fn FormatDay(stamp i64) String {
+    const d = platform.DateTimeFromUnixLocal(stamp)
+    const now = platform.DateTimeNowLocal()
+    if d.GetYear() == now.GetYear() && d.GetDayOfYear() == now.GetDayOfYear() return i18n.TrIn("singularity-messages", "Today")
+    const yesterday = now.AddDays(-1)
+    if d.GetYear() == yesterday.GetYear() && d.GetDayOfYear() == yesterday.GetDayOfYear() return i18n.TrIn("singularity-messages", "Yesterday")
+    if d.GetYear() == now.GetYear() return values.Replaced(d.Format("%A %e %B"), "  ", " ")
+    return cells.Strip(d.Format("%e %B %Y"))
+}
+
+fn InitialsOf(name String) String {
+    const sb = cells.NewWriter()
+    for part in cells.Split(cells.Strip(name), " ", 0).Items() {
+        if part == "" || sb.Len() >= 2 continue
+        const c = cells.CharAt(part, 0)
+        if cells.IsLetter(c) {
+            sb.AppendChar(values.UpperChar(c))
+        }
+    }
+    return sb.Text()
+}

@@ -1,0 +1,1503 @@
+package main
+
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.jsondoc
+import sinty.messaging
+import sinty.numeric
+import sinty.platform
+import sinty.streams
+import sinty.values
+import sit
+import std.text as strings
+
+struct engineMessagesChanged {
+    channel String
+    conversation String
+}
+
+struct engineProblem {
+    channel String
+    message String
+}
+
+struct engineNetworkProblem {
+    channel String
+    message String
+}
+
+struct engineArrived {
+    channel messaging.Channel
+    conversation messaging.Conversation
+    message messaging.Message
+}
+
+struct engineReceived {
+    channel messaging.Channel
+    conversation String
+    message messaging.Message
+}
+
+struct sourceFuncData {
+    run fn() bool
+}
+
+struct SourceFunc implements cells.Handle<SourceFunc> {
+    cell cells.Cell<sourceFuncData>
+
+    fn Clone(self) SourceFunc { SourceFunc { cell = self.cell.Clone() } }
+
+    fn Same(self, other SourceFunc) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self) bool { cells.Read(self.cell, fn(data sourceFuncData) bool { runSourceFunc(data.run) }) }
+}
+
+fn NoSourceFunc() SourceFunc { SourceFunc { cell = cells.NullCell<sourceFuncData>() } }
+
+fn NewSourceFunc($run fn() bool) SourceFunc { SourceFunc { cell = cells.NewCell<sourceFuncData>(sourceFuncData { run = run }) } }
+
+fn runSourceFunc(call fn() bool) bool { call() }
+
+struct entryData {
+    channel messaging.Channel
+    conversation messaging.Conversation
+}
+
+struct Entry implements cells.Handle<Entry> {
+    cell cells.Cell<entryData>
+
+    fn Clone(self) Entry { Entry { cell = self.cell.Clone() } }
+
+    fn Same(self, other Entry) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Channel(self) messaging.Channel { cells.Read(self.cell, fn(data entryData) messaging.Channel { data.channel.Clone() }) }
+
+    fn SetChannel(self, value messaging.Channel) void { self.cell.Edit(fn(&data entryData) void capture(value) { data.channel = value.Clone() }) }
+
+    fn Conversation(self) messaging.Conversation { cells.Read(self.cell, fn(data entryData) messaging.Conversation { data.conversation.Clone() }) }
+
+    fn SetConversation(self, value messaging.Conversation) void { self.cell.Edit(fn(&data entryData) void capture(value) { data.conversation = value.Clone() }) }
+
+    fn Key(self) String {
+        return EngineKeyOf(self.Channel().IdValue(), self.Conversation().IdValue())
+    }
+}
+
+fn NoEntry() Entry { Entry { cell = cells.NullCell<entryData>() } }
+
+fn entryFields() entryData {
+
+    entryData {
+        channel = messaging.NoChannel()
+        conversation = messaging.NoConversation()
+    }
+}
+
+fn freshEntry() Entry {
+
+    Entry { cell = cells.NewCell(entryFields()) }
+}
+
+fn NewEntry(channel messaging.Channel, conversation messaging.Conversation) Entry {
+    const made = freshEntry()
+    made.SetChannel(channel.Clone())
+    made.SetConversation(conversation.Clone())
+    made
+}
+
+struct groupAvatarData {
+    made bool
+}
+
+struct GroupAvatar implements cells.Handle<GroupAvatar> {
+    cell cells.Cell<groupAvatarData>
+
+    fn Clone(self) GroupAvatar { GroupAvatar { cell = self.cell.Clone() } }
+
+    fn Same(self, other GroupAvatar) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+}
+
+fn NoGroupAvatar() GroupAvatar { GroupAvatar { cell = cells.NullCell<groupAvatarData>() } }
+
+fn groupAvatarFields() groupAvatarData {
+
+    groupAvatarData {
+        made = true
+    }
+}
+
+fn freshGroupAvatar() GroupAvatar {
+
+    GroupAvatar { cell = cells.NewCell(groupAvatarFields()) }
+}
+
+fn NewGroupAvatar() GroupAvatar {
+    const made = freshGroupAvatar()
+    made
+}
+
+fn GroupAvatarPrefix() String { "group:" }
+
+fn GroupAvatarSize() i32 { 96 }
+
+fn GroupAvatarCompose(paths cells.List<String>, target String) Result<bool, values.Fault> {
+    const stride = GroupAvatarSize() * 4
+    const outPx = values.NewOctets(stride * GroupAvatarSize())
+    const half = GroupAvatarSize() / 2
+    for i in range(0, 2, 1) {
+        const tex = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_engine:27", "function Sit.Texture.from_filename")
+        const tw = tex.GetWidth()
+        const th = tex.GetHeight()
+        const src = values.NewOctets(tw * th * 4)
+        unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_engine:31", "Download takes only format MemoryFormat")
+        const x0 = 0 if i == 0 else half + 1
+        const w = half - 1 if i == 0 else GroupAvatarSize() - half - 1
+        const scale = f64.From(numeric.MinInt(tw, th)) / f64.From(GroupAvatarSize())
+        const cx = f64.From(tw) / 2.0 - f64.From(w) * scale / 2.0
+        const cy = f64.From(th) / 2.0 - f64.From(GroupAvatarSize()) * scale / 2.0
+        for y in range(0, GroupAvatarSize(), 1) {
+            const sy = numeric.ClampInt(values.IntOfF64(cy + (f64.From(y) + 0.5) * scale), 0, th - 1)
+            for x in range(0, w, 1) {
+                const sx = numeric.ClampInt(values.IntOfF64(cx + (f64.From(x) + 0.5) * scale), 0, tw - 1)
+                const so = (sy * tw + sx) * 4
+                const o = y * stride + (x0 + x) * 4
+                outPx.Set(o, src.At(so))
+                outPx.Set(o + 1, src.At(so + 1))
+                outPx.Set(o + 2, src.At(so + 2))
+                outPx.Set(o + 3, src.At(so + 3))
+            }
+        }
+    }
+    const result = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_engine:50", "new Sit.MemoryTexture (Sit.MemoryTexture)")
+    if !unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_engine:51", "call Sit.Texture.save_to_png on Sit.MemoryTexture") {
+        return .Err(values.NewFault("GLib.IOError.FAILED", "could not write " + target))
+    }
+    .Ok(true)
+}
+
+struct weakEngine {
+    cell cells.Weak<engineData>
+
+    fn Clone(self) weakEngine { weakEngine { cell = self.cell.Clone() } }
+
+    fn Get(self) Engine { Engine { cell = self.cell.Get() } }
+}
+
+struct engineData {
+    providers cells.List<messaging.Provider>
+    channels cells.Map<String, messaging.Channel>
+    order cells.List<String>
+    convs cells.Map<String, cells.Map<String, messaging.Conversation>>
+    cache cells.Map<String, cells.List<messaging.Message>>
+    timers cells.Map<String, u32>
+    refreshing cells.Set<String>
+    refreshAgain cells.Set<String>
+    loadedOnce cells.Set<String>
+    dirty cells.Set<String>
+    dirtyChannels cells.Set<String>
+    reported cells.Map<String, String>
+    focusChannel String
+    focusConversation String
+    focusVisible bool
+    waitCancel streams.Cancellable
+    focusTimer u32
+    retryTimer u32
+    saveTimer u32
+    started i64
+    discovering bool
+    discoverAgain bool
+    store Store
+    channelsChangedEvent cells.Signal<bool>
+    conversationsChangedEvent cells.Signal<bool>
+    messagesChangedEvent cells.Signal<engineMessagesChanged>
+    problemEvent cells.Signal<engineProblem>
+    networkProblemEvent cells.Signal<engineNetworkProblem>
+    arrivedEvent cells.Signal<engineArrived>
+    receivedEvent cells.Signal<engineReceived>
+}
+
+struct Engine implements cells.Handle<Engine> {
+    cell cells.Cell<engineData>
+
+    fn Clone(self) Engine { Engine { cell = self.cell.Clone() } }
+
+    fn Same(self, other Engine) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Weak(self) weakEngine { weakEngine { cell = self.cell.Weak() } }
+
+    fn Providers(self) cells.List<messaging.Provider> { cells.Read(self.cell, fn(data engineData) cells.List<messaging.Provider> { data.providers.Clone() }) }
+
+    fn SetProviders(self, value cells.List<messaging.Provider>) void { self.cell.Edit(fn(&data engineData) void capture(value) { data.providers = value.Clone() }) }
+
+    fn Channels(self) cells.Map<String, messaging.Channel> { cells.Read(self.cell, fn(data engineData) cells.Map<String, messaging.Channel> { data.channels.Clone() }) }
+
+    fn SetChannels(self, value cells.Map<String, messaging.Channel>) void { self.cell.Edit(fn(&data engineData) void capture(value) { data.channels = value.Clone() }) }
+
+    fn Order(self) cells.List<String> { cells.Read(self.cell, fn(data engineData) cells.List<String> { data.order.Clone() }) }
+
+    fn SetOrder(self, value cells.List<String>) void { self.cell.Edit(fn(&data engineData) void capture(value) { data.order = value.Clone() }) }
+
+    fn Convs(self) cells.Map<String, cells.Map<String, messaging.Conversation>> { cells.Read(self.cell, fn(data engineData) cells.Map<String, cells.Map<String, messaging.Conversation>> { data.convs.Clone() }) }
+
+    fn SetConvs(self, value cells.Map<String, cells.Map<String, messaging.Conversation>>) void { self.cell.Edit(fn(&data engineData) void capture(value) { data.convs = value.Clone() }) }
+
+    fn Cache(self) cells.Map<String, cells.List<messaging.Message>> { cells.Read(self.cell, fn(data engineData) cells.Map<String, cells.List<messaging.Message>> { data.cache.Clone() }) }
+
+    fn SetCache(self, value cells.Map<String, cells.List<messaging.Message>>) void { self.cell.Edit(fn(&data engineData) void capture(value) { data.cache = value.Clone() }) }
+
+    fn Timers(self) cells.Map<String, u32> { cells.Read(self.cell, fn(data engineData) cells.Map<String, u32> { data.timers.Clone() }) }
+
+    fn SetTimers(self, value cells.Map<String, u32>) void { self.cell.Edit(fn(&data engineData) void capture(value) { data.timers = value.Clone() }) }
+
+    fn Refreshing(self) cells.Set<String> { cells.Read(self.cell, fn(data engineData) cells.Set<String> { data.refreshing.Clone() }) }
+
+    fn SetRefreshing(self, value cells.Set<String>) void { self.cell.Edit(fn(&data engineData) void capture(value) { data.refreshing = value.Clone() }) }
+
+    fn RefreshAgain(self) cells.Set<String> { cells.Read(self.cell, fn(data engineData) cells.Set<String> { data.refreshAgain.Clone() }) }
+
+    fn SetRefreshAgain(self, value cells.Set<String>) void { self.cell.Edit(fn(&data engineData) void capture(value) { data.refreshAgain = value.Clone() }) }
+
+    fn LoadedOnce(self) cells.Set<String> { cells.Read(self.cell, fn(data engineData) cells.Set<String> { data.loadedOnce.Clone() }) }
+
+    fn SetLoadedOnce(self, value cells.Set<String>) void { self.cell.Edit(fn(&data engineData) void capture(value) { data.loadedOnce = value.Clone() }) }
+
+    fn Dirty(self) cells.Set<String> { cells.Read(self.cell, fn(data engineData) cells.Set<String> { data.dirty.Clone() }) }
+
+    fn SetDirty(self, value cells.Set<String>) void { self.cell.Edit(fn(&data engineData) void capture(value) { data.dirty = value.Clone() }) }
+
+    fn DirtyChannels(self) cells.Set<String> { cells.Read(self.cell, fn(data engineData) cells.Set<String> { data.dirtyChannels.Clone() }) }
+
+    fn SetDirtyChannels(self, value cells.Set<String>) void { self.cell.Edit(fn(&data engineData) void capture(value) { data.dirtyChannels = value.Clone() }) }
+
+    fn Reported(self) cells.Map<String, String> { cells.Read(self.cell, fn(data engineData) cells.Map<String, String> { data.reported.Clone() }) }
+
+    fn SetReported(self, value cells.Map<String, String>) void { self.cell.Edit(fn(&data engineData) void capture(value) { data.reported = value.Clone() }) }
+
+    fn FocusChannel(self) String { cells.Read(self.cell, fn(data engineData) String { strings.Copy(data.focusChannel) }) }
+
+    fn SetFocusChannel(self, value String) void { self.cell.Edit(fn(&data engineData) void capture(value) { data.focusChannel = strings.Copy(value) }) }
+
+    fn FocusConversation(self) String { cells.Read(self.cell, fn(data engineData) String { strings.Copy(data.focusConversation) }) }
+
+    fn SetFocusConversation(self, value String) void { self.cell.Edit(fn(&data engineData) void capture(value) { data.focusConversation = strings.Copy(value) }) }
+
+    fn FocusVisible(self) bool { cells.Read(self.cell, fn(data engineData) bool { data.focusVisible }) }
+
+    fn SetFocusVisible(self, value bool) void { self.cell.Edit(fn(&data engineData) void capture(value) { data.focusVisible = value }) }
+
+    fn WaitCancel(self) streams.Cancellable { cells.Read(self.cell, fn(data engineData) streams.Cancellable { data.waitCancel.Clone() }) }
+
+    fn SetWaitCancel(self, value streams.Cancellable) void { self.cell.Edit(fn(&data engineData) void capture(value) { data.waitCancel = value.Clone() }) }
+
+    fn FocusTimer(self) u32 { cells.Read(self.cell, fn(data engineData) u32 { data.focusTimer }) }
+
+    fn SetFocusTimer(self, value u32) void { self.cell.Edit(fn(&data engineData) void capture(value) { data.focusTimer = value }) }
+
+    fn RetryTimer(self) u32 { cells.Read(self.cell, fn(data engineData) u32 { data.retryTimer }) }
+
+    fn SetRetryTimer(self, value u32) void { self.cell.Edit(fn(&data engineData) void capture(value) { data.retryTimer = value }) }
+
+    fn SaveTimer(self) u32 { cells.Read(self.cell, fn(data engineData) u32 { data.saveTimer }) }
+
+    fn SetSaveTimer(self, value u32) void { self.cell.Edit(fn(&data engineData) void capture(value) { data.saveTimer = value }) }
+
+    fn Started(self) i64 { cells.Read(self.cell, fn(data engineData) i64 { data.started }) }
+
+    fn SetStarted(self, value i64) void { self.cell.Edit(fn(&data engineData) void capture(value) { data.started = value }) }
+
+    fn Discovering(self) bool { cells.Read(self.cell, fn(data engineData) bool { data.discovering }) }
+
+    fn SetDiscovering(self, value bool) void { self.cell.Edit(fn(&data engineData) void capture(value) { data.discovering = value }) }
+
+    fn DiscoverAgain(self) bool { cells.Read(self.cell, fn(data engineData) bool { data.discoverAgain }) }
+
+    fn SetDiscoverAgain(self, value bool) void { self.cell.Edit(fn(&data engineData) void capture(value) { data.discoverAgain = value }) }
+
+    fn Store(self) Store { cells.Read(self.cell, fn(data engineData) Store { data.store.Clone() }) }
+
+    fn SetStore(self, value Store) void { self.cell.Edit(fn(&data engineData) void capture(value) { data.store = value.Clone() }) }
+
+    fn OnChannelsChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data engineData) cells.Signal<bool> { data.channelsChangedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitChannelsChanged(self) void { cells.Read(self.cell, fn(data engineData) cells.Signal<bool> { data.channelsChangedEvent.Clone() }).Emit(true) }
+
+    fn ForgetChannelsChanged(self, id u64) void { cells.Read(self.cell, fn(data engineData) cells.Signal<bool> { data.channelsChangedEvent.Clone() }).Disconnect(id) }
+
+    fn OnConversationsChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data engineData) cells.Signal<bool> { data.conversationsChangedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitConversationsChanged(self) void { cells.Read(self.cell, fn(data engineData) cells.Signal<bool> { data.conversationsChangedEvent.Clone() }).Emit(true) }
+
+    fn ForgetConversationsChanged(self, id u64) void { cells.Read(self.cell, fn(data engineData) cells.Signal<bool> { data.conversationsChangedEvent.Clone() }).Disconnect(id) }
+
+    fn OnMessagesChanged(self, $handler fn(String, String) void) u64 { cells.Read(self.cell, fn(data engineData) cells.Signal<engineMessagesChanged> { data.messagesChangedEvent.Clone() }).Connect(fn(value engineMessagesChanged) void capture($handler) { handler(value.channel, value.conversation) }) }
+
+    fn EmitMessagesChanged(self, channel String, conversation String) void { cells.Read(self.cell, fn(data engineData) cells.Signal<engineMessagesChanged> { data.messagesChangedEvent.Clone() }).Emit(engineMessagesChanged { channel = strings.Copy(channel) conversation = strings.Copy(conversation) }) }
+
+    fn ForgetMessagesChanged(self, id u64) void { cells.Read(self.cell, fn(data engineData) cells.Signal<engineMessagesChanged> { data.messagesChangedEvent.Clone() }).Disconnect(id) }
+
+    fn OnProblem(self, $handler fn(String, String) void) u64 { cells.Read(self.cell, fn(data engineData) cells.Signal<engineProblem> { data.problemEvent.Clone() }).Connect(fn(value engineProblem) void capture($handler) { handler(value.channel, value.message) }) }
+
+    fn EmitProblem(self, channel String, message String) void { cells.Read(self.cell, fn(data engineData) cells.Signal<engineProblem> { data.problemEvent.Clone() }).Emit(engineProblem { channel = strings.Copy(channel) message = strings.Copy(message) }) }
+
+    fn ForgetProblem(self, id u64) void { cells.Read(self.cell, fn(data engineData) cells.Signal<engineProblem> { data.problemEvent.Clone() }).Disconnect(id) }
+
+    fn OnNetworkProblem(self, $handler fn(String, String) void) u64 { cells.Read(self.cell, fn(data engineData) cells.Signal<engineNetworkProblem> { data.networkProblemEvent.Clone() }).Connect(fn(value engineNetworkProblem) void capture($handler) { handler(value.channel, value.message) }) }
+
+    fn EmitNetworkProblem(self, channel String, message String) void { cells.Read(self.cell, fn(data engineData) cells.Signal<engineNetworkProblem> { data.networkProblemEvent.Clone() }).Emit(engineNetworkProblem { channel = strings.Copy(channel) message = strings.Copy(message) }) }
+
+    fn ForgetNetworkProblem(self, id u64) void { cells.Read(self.cell, fn(data engineData) cells.Signal<engineNetworkProblem> { data.networkProblemEvent.Clone() }).Disconnect(id) }
+
+    fn OnArrived(self, $handler fn(messaging.Channel, messaging.Conversation, messaging.Message) void) u64 { cells.Read(self.cell, fn(data engineData) cells.Signal<engineArrived> { data.arrivedEvent.Clone() }).Connect(fn(value engineArrived) void capture($handler) { handler(value.channel, value.conversation, value.message) }) }
+
+    fn EmitArrived(self, channel messaging.Channel, conversation messaging.Conversation, message messaging.Message) void { cells.Read(self.cell, fn(data engineData) cells.Signal<engineArrived> { data.arrivedEvent.Clone() }).Emit(engineArrived { channel = channel.Clone() conversation = conversation.Clone() message = message.Clone() }) }
+
+    fn ForgetArrived(self, id u64) void { cells.Read(self.cell, fn(data engineData) cells.Signal<engineArrived> { data.arrivedEvent.Clone() }).Disconnect(id) }
+
+    fn OnReceived(self, $handler fn(messaging.Channel, String, messaging.Message) void) u64 { cells.Read(self.cell, fn(data engineData) cells.Signal<engineReceived> { data.receivedEvent.Clone() }).Connect(fn(value engineReceived) void capture($handler) { handler(value.channel, value.conversation, value.message) }) }
+
+    fn EmitReceived(self, channel messaging.Channel, conversation String, message messaging.Message) void { cells.Read(self.cell, fn(data engineData) cells.Signal<engineReceived> { data.receivedEvent.Clone() }).Emit(engineReceived { channel = channel.Clone() conversation = strings.Copy(conversation) message = message.Clone() }) }
+
+    fn ForgetReceived(self, id u64) void { cells.Read(self.cell, fn(data engineData) cells.Signal<engineReceived> { data.receivedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data engineData) cells.Signal<bool> { data.channelsChangedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data engineData) cells.Signal<bool> { data.conversationsChangedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data engineData) cells.Signal<engineMessagesChanged> { data.messagesChangedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data engineData) cells.Signal<engineProblem> { data.problemEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data engineData) cells.Signal<engineNetworkProblem> { data.networkProblemEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data engineData) cells.Signal<engineArrived> { data.arrivedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data engineData) cells.Signal<engineReceived> { data.receivedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn AddProvider(self, p messaging.Provider) void {
+        for existing in self.Providers().Items() {
+            if existing.IdValue() == p.IdValue() return
+        }
+        self.Providers().Add(p.Clone())
+        const owner2 = self.Clone()
+        discard p.OnChannelsChanged(fn() void capture($owner2) {
+            const owner = owner2.Clone()
+            fibers.Start(fn() void capture($owner) {
+                owner.Discover()
+            })
+        })
+    }
+
+    fn RemoveProvider(self, p messaging.Provider) void {
+        discard self.Providers().Remove(p)
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($owner) {
+            owner.Discover()
+        })
+    }
+
+    fn GetChannels(self) cells.List<messaging.Channel> {
+        const list = cells.Handles<messaging.Channel>()
+        for id in self.Order().Items() {
+            if self.Channels().Has(id) {
+                list.Add(values.ValueOr<messaging.Channel>(self.Channels().Get(id), messaging.NoChannel()))
+            }
+        }
+        return list
+    }
+
+    fn Channel(self, id String) messaging.Channel {
+        return values.ValueOr<messaging.Channel>(self.Channels().Get(id), messaging.NoChannel())
+    }
+
+    fn FindConversation(self, channel String, id String) messaging.Conversation {
+        const map = values.ValueOr<cells.Map<String, messaging.Conversation>>(self.Convs().Get(channel), cells.NullMap<String, messaging.Conversation>())
+        return values.ValueOr<messaging.Conversation>(map.Get(id), messaging.NoConversation()) if !map.IsNull() else messaging.NoConversation()
+    }
+
+    fn Discover(self) void {
+        if self.Discovering() {
+            self.SetDiscoverAgain(true)
+            return
+        }
+        self.SetDiscovering(true)
+        while true {
+            self.SetDiscoverAgain(false)
+            const seen = cells.TextSet()
+            for p in self.Providers().Copy().Items() {
+                var found = cells.NullList<messaging.Channel>()
+                var failure Option<values.Fault> = .None
+                while true {
+                    const got = p.Discover() else fault {
+                        failure = .Some(fault)
+                        break
+                    }
+                    found = got.Clone()
+                    break
+                }
+                match failure {
+                    Some(e): {
+                        values.Warn("messages: " + p.IdValue() + ": " + e.Message)
+                        continue
+                    }
+                    None: {}
+                }
+                var added = false
+                for ch in found.Items() {
+                    discard seen.Add(ch.IdValue())
+                    if !self.Channels().Has(ch.IdValue()) {
+                        self.Adopt(ch)
+                        added = true
+                    }
+                }
+                if added {
+                    self.EmitChannelsChanged()
+                }
+            }
+            for id in self.Channels().Keys().Copy().Items() {
+                if !seen.Has(id) {
+                    self.Drop(id)
+                }
+            }
+            if !self.DiscoverAgain() break
+        }
+        self.SetDiscovering(false)
+        self.EmitChannelsChanged()
+        self.EmitConversationsChanged()
+    }
+
+    fn Adopt(self, ch messaging.Channel) void {
+        self.Channels().Set(ch.IdValue(), ch.Clone())
+        if !self.Order().Contains(ch.IdValue()) {
+            self.Order().Add(ch.IdValue())
+        }
+        const map = cells.TextMap<messaging.Conversation>(fn(value messaging.Conversation) messaging.Conversation { value.Clone() })
+        for c in self.Store().LoadConversations(ch.IdValue()).Items() {
+            map.Set(c.IdValue(), c.Clone())
+        }
+        self.Convs().Set(ch.IdValue(), map.Clone())
+        const owner = self.Clone()
+        const ch2 = ch.Clone()
+        discard ch.OnIncoming(fn(conv String, list cells.List<messaging.Message>) void capture($owner, $ch2) {
+            owner.Merge(ch2, conv, list, true)
+        })
+        const ch4 = ch.Clone()
+        const owner3 = self.Clone()
+        discard ch.OnConversationsChanged(fn() void capture($ch4, $owner3) {
+            const owner2 = owner3.Clone()
+            const ch3 = ch4.Clone()
+            fibers.Start(fn() void capture($owner2, $ch3) {
+                owner2.Refresh(ch3)
+            })
+        })
+        self.Schedule(ch)
+        const owner4 = self.Clone()
+        const ch5 = ch.Clone()
+        fibers.Start(fn() void capture($owner4, $ch5) {
+            owner4.Refresh(ch5)
+        })
+    }
+
+    fn Drop(self, id String) void {
+        const ch = values.ValueOr<messaging.Channel>(self.Channels().Get(id), messaging.NoChannel())
+        discard self.Channels().Unset(id)
+        discard self.Order().Remove(id)
+        discard self.Convs().Unset(id)
+        discard self.Reported().Unset(id)
+        var t u32 = 0
+        if unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_engine:188", "call Gee.AbstractMap.unset on Gee.HashMap<string,uint>") {
+            discard sit.RemoveSource(t)
+        }
+        if !ch.IsNull() {
+            ch.Close()
+        }
+        if self.FocusChannel() == id {
+            self.Focus("", "", false)
+        }
+    }
+
+    fn Schedule(self, ch messaging.Channel) void {
+        var t u32 = 0
+        if unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_engine:195", "call Gee.AbstractMap.unset on Gee.HashMap<string,uint>") {
+            discard sit.RemoveSource(t)
+        }
+        const id = ch.IdValue()
+        const owner2 = self.Clone()
+        const id2 = strings.Copy(id)
+        self.Timers().Set(strings.Copy(id), sit.AddTimeoutSeconds(0, values.MaxUint(10, ch.PollSeconds()), fn() bool capture($owner2, $id2) {
+            const c = values.ValueOr<messaging.Channel>(owner2.Channels().Get(id2), messaging.NoChannel())
+            if !c.IsNull() {
+                const owner = owner2.Clone()
+                const c2 = c.Clone()
+                fibers.Start(fn() void capture($owner, $c2) {
+                    owner.Refresh(c2)
+                })
+            }
+            return true
+        }))
+    }
+
+    fn RefreshAll(self) void {
+        for ch in self.Channels().Values().Items() {
+            const owner = self.Clone()
+            const ch2 = ch.Clone()
+            fibers.Start(fn() void capture($owner, $ch2) {
+                owner.Refresh(ch2)
+            })
+        }
+    }
+
+    fn DeleteConversation(self, ch messaging.Channel, conversation String) void {
+        var failure Option<values.Fault> = .None
+        while true {
+            const teams = ch.AsTeamsChannel()
+            if !teams.IsNull() {
+                const done = teams.HideChat(conversation, streams.NoCancellable()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                discard done
+            }
+            const talk = ch.AsTalkChannel()
+            if !talk.IsNull() {
+                const done = talk.Leave(conversation, streams.NoCancellable()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                discard done
+            }
+            const map = values.ValueOr<cells.Map<String, messaging.Conversation>>(self.Convs().Get(ch.IdValue()), cells.NullMap<String, messaging.Conversation>())
+            if !map.IsNull() && map.Unset(conversation) {
+                self.Store().SaveConversations(ch.IdValue(), map.Values())
+            }
+            self.EmitConversationsChanged()
+            break
+        }
+        match failure {
+            Some(e): {
+                self.EmitProblem(ch.IdValue(), i18n.Fill1(i18n.TrIn("singularity-messages", "Can't delete the chat: %s"), e.Message))
+            }
+            None: {}
+        }
+    }
+
+    fn Refresh(self, ch messaging.Channel) void {
+        if self.Refreshing().Has(ch.IdValue()) {
+            discard self.RefreshAgain().Add(ch.IdValue())
+            return
+        }
+        discard self.Refreshing().Add(ch.IdValue())
+        var left Option<values.Fault> = .None
+        while true {
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = ch.Conversations(streams.NoCancellable()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const fresh = got.Clone()
+                const map = values.ValueOr<cells.Map<String, messaging.Conversation>>(self.Convs().Get(ch.IdValue()), cells.NullMap<String, messaging.Conversation>())
+                if map.IsNull() {
+                    discard self.Refreshing().Remove(ch.IdValue())
+                    return
+                }
+                const first = !self.LoadedOnce().Has(ch.IdValue())
+                discard self.LoadedOnce().Add(ch.IdValue())
+                const next = cells.TextMap<messaging.Conversation>(fn(value messaging.Conversation) messaging.Conversation { value.Clone() })
+                const changed = cells.Handles<messaging.Conversation>()
+                for c in fresh.Items() {
+                    const old = values.ValueOr<messaging.Conversation>(map.Get(c.IdValue()), messaging.NoConversation())
+                    if !old.IsNull() && c.LastPreview() == "" && old.LastPreview() != "" {
+                        c.SetLastPreview(old.LastPreview())
+                        c.SetLastAuthor(old.LastAuthor())
+                    }
+                    if !old.IsNull() && c.AvatarUrl() == "" {
+                        c.SetAvatarUrl(old.AvatarUrl())
+                    }
+                    if !first && c.Unread() > 0 && (old.IsNull() || c.Activity() > old.Activity() || c.Unread() > old.Unread()) {
+                        changed.Add(c.Clone())
+                    }
+                    next.Set(c.IdValue(), c.Clone())
+                }
+                for key in map.Keys().Items() {
+                    const entry = map.At(key)
+                    if !next.Has(key) && entry.Activity() == 0 {
+                        next.Set(strings.Copy(key), entry.Clone())
+                    }
+                }
+                var differs = next.Size() != map.Size()
+                if !differs {
+                    for key2 in next.Keys().Items() {
+                        const entry2 = next.At(key2)
+                        const old = values.ValueOr<messaging.Conversation>(map.Get(key2), messaging.NoConversation())
+                        if old.IsNull() || EngineSignature(old.ToJson()) != EngineSignature(entry2.ToJson()) {
+                            differs = true
+                            break
+                        }
+                    }
+                }
+                const recovered = strings.StartsWith(ch.Attention(), "!")
+                discard self.Reported().Unset(ch.IdValue())
+                self.Convs().Set(ch.IdValue(), next.Clone())
+                if ch.Attention() == "" || strings.StartsWith(ch.Attention(), "!") {
+                    ch.SetAttention("")
+                }
+                if differs {
+                    self.Store().SaveConversations(ch.IdValue(), next.Values())
+                }
+                if differs || recovered || first {
+                    self.EmitConversationsChanged()
+                }
+                for c2 in changed.Items() {
+                    self.FetchNew(ch, c2.IdValue(), true)
+                }
+                if self.FocusChannel() == ch.IdValue() && self.FocusConversation() != "" && ch.Realtime() == messaging.Realtime.Push {
+                    self.FetchNew(ch, self.FocusConversation(), true)
+                }
+                break
+            }
+            match failure {
+                Some(e): {
+                    ch.SetAttention("!" + e.Message)
+                    self.Report(ch, e.Message)
+                    self.EmitConversationsChanged()
+                }
+                None: {}
+            }
+            break
+        }
+        discard self.Refreshing().Remove(ch.IdValue())
+        if self.RefreshAgain().Remove(ch.IdValue()) && self.Channels().Has(ch.IdValue()) {
+            self.Refresh(ch)
+        }
+    }
+
+    fn Entries(self, channelFilter Option<String>, query String) cells.List<Entry> {
+        const list = cells.Handles<Entry>()
+        const q = values.Down(query)
+        for ch in self.GetChannels().Items() {
+            if !channelFilter.IsNone() && !cells.IsText(channelFilter, "") && !cells.IsText(channelFilter, ch.IdValue()) continue
+            const map = values.ValueOr<cells.Map<String, messaging.Conversation>>(self.Convs().Get(ch.IdValue()), cells.NullMap<String, messaging.Conversation>())
+            if map.IsNull() continue
+            for c in map.Values().Items() {
+                if q != "" && !strings.Contains(values.Down(c.Title()), q) && !strings.Contains(values.Down(c.LastPreview()), q) continue
+                list.Add(NewEntry(ch, c))
+            }
+        }
+        list.Sort(fn(a Entry, b Entry) i32 {
+            const x = a.Conversation().Activity()
+            const y = b.Conversation().Activity()
+            return -1 if x > y else (1 if x < y else strings.Compare(a.Conversation().Title(), b.Conversation().Title()))
+        })
+        return list
+    }
+
+    fn SearchMessages(self, query String, limit i32) cells.List<Entry> {
+        const list = cells.Handles<Entry>()
+        const q = cells.Strip(values.Down(query))
+        if q == "" return list
+        for ch in self.Channels().Values().Items() {
+            const map = values.ValueOr<cells.Map<String, messaging.Conversation>>(self.Convs().Get(ch.IdValue()), cells.NullMap<String, messaging.Conversation>())
+            if map.IsNull() continue
+            for c in map.Values().Items() {
+                for m in self.Messages(ch.IdValue(), c.IdValue()).Items() {
+                    if strings.Contains(values.Down(m.Text()), q) {
+                        list.Add(NewEntry(ch, c))
+                        break
+                    }
+                }
+                if list.Size() >= limit return list.Clone()
+            }
+        }
+        return list
+    }
+
+    fn UnreadTotal(self) i32 {
+        var n = 0
+        for map in self.Convs().Values().Items() {
+            for c in map.Values().Items() {
+                if c.Counts() {
+                    n += c.Unread()
+                }
+            }
+        }
+        return n
+    }
+
+    fn Messages(self, channel String, conversation String) cells.List<messaging.Message> {
+        const k = EngineKeyOf(channel, conversation)
+        var list = values.ValueOr<cells.List<messaging.Message>>(self.Cache().Get(k), cells.NullList<messaging.Message>())
+        if list.IsNull() {
+            list = self.Store().LoadMessages(channel, conversation)
+            self.Cache().Set(strings.Copy(k), list.Clone())
+        }
+        return list
+    }
+
+    fn Load(self, ch messaging.Channel, conversation String) void {
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = ch.Messages(conversation, .None, EnginePage(), streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const list = got.Clone()
+            self.Merge(ch, conversation, list, false)
+            break
+        }
+        match failure {
+            Some(e): {
+                self.EmitProblem(ch.IdValue(), e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn FetchNew(self, ch messaging.Channel, conversation String, notify bool) void {
+        const known = self.Messages(ch.IdValue(), conversation)
+        const after = EngineLastRemoteId(known)
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = ch.Messages(conversation, .None if after == "" else .Some(strings.Copy(after)), EnginePage(), streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const list = got.Clone()
+            self.Merge(ch, conversation, list, notify)
+            break
+        }
+        match failure {
+            Some(e): {
+                self.Report(ch, e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn Report(self, ch messaging.Channel, message String) void {
+        if cells.IsText(self.Reported().Get(ch.IdValue()), message) return
+        self.Reported().Set(ch.IdValue(), strings.Copy(message))
+        self.EmitProblem(ch.IdValue(), message)
+    }
+
+    fn Merge(self, ch messaging.Channel, conversation String, incoming cells.List<messaging.Message>, notify bool) void {
+        if incoming.Size() == 0 return
+        var changed = false
+        const list = self.Messages(ch.IdValue(), conversation)
+        const index = cells.TextMap<i32>(fn(value i32) i32 { value })
+        for i in range(0, list.Size(), 1) {
+            index.Set(list.At(i).IdValue(), i)
+        }
+        const fresh = cells.Handles<messaging.Message>()
+        for m in incoming.Items() {
+            m.SetConversation(strings.Copy(conversation))
+            if index.Has(m.IdValue()) {
+                const at = values.ValueOr<i32>(index.Get(m.IdValue()), 0)
+                if !changed && EngineSignature(list.At(at).ToJson()) != EngineSignature(m.ToJson()) {
+                    changed = true
+                }
+                list.Set(at, m.Clone())
+                continue
+            }
+            if m.Outgoing() {
+                var replaced = false
+                for i in range(0, list.Size(), 1) {
+                    const p = list.At(i)
+                    if EngineEchoes(p, m) {
+                        list.Set(i, m.Clone())
+                        replaced = true
+                        changed = true
+                        break
+                    }
+                }
+                if replaced continue
+            }
+            list.Add(m.Clone())
+            index.Set(m.IdValue(), list.Size() - 1)
+            fresh.Add(m.Clone())
+            changed = true
+        }
+        if !changed return
+        list.Sort(fn(a messaging.Message, b messaging.Message) i32 {
+            const pa = a.State() != messaging.MessageState.Sent
+            const pb = b.State() != messaging.MessageState.Sent
+            if pa != pb {
+                return 1 if pa else -1
+            }
+            return -1 if a.Time() < b.Time() else (1 if a.Time() > b.Time() else 0)
+        })
+        while list.Size() > StoreKeep() {
+            discard list.RemoveAt(0)
+        }
+        const c = self.UpdatePreview(ch, conversation)
+        self.MarkDirty(ch.IdValue(), conversation)
+        self.EmitMessagesChanged(ch.IdValue(), conversation)
+        for m2 in fresh.Items() {
+            if !m2.Outgoing() && !m2.System() && m2.Time() >= self.Started() - 120 {
+                self.EmitReceived(ch, conversation, m2)
+            }
+        }
+        const focused = self.FocusVisible() && self.FocusChannel() == ch.IdValue() && self.FocusConversation() == conversation
+        if focused && !c.IsNull() && (c.Unread() > 0 || fresh.Size() > 0) {
+            const owner = self.Clone()
+            const ch2 = ch.Clone()
+            const conversation2 = strings.Copy(conversation)
+            fibers.Start(fn() void capture($owner, $ch2, $conversation2) {
+                owner.MarkRead(ch2, conversation2, true)
+            })
+        }
+        if !notify || c.IsNull() return
+        for m3 in fresh.Items() {
+            if m3.Outgoing() || m3.System() || m3.Time() < self.Started() - 120 continue
+            if focused continue
+            self.EmitArrived(ch, c, m3)
+        }
+        self.EmitConversationsChanged()
+    }
+
+    fn UpdatePreview(self, ch messaging.Channel, conversation String) messaging.Conversation {
+        const c = self.FindConversation(ch.IdValue(), conversation)
+        const list = self.Messages(ch.IdValue(), conversation)
+        if c.IsNull() || list.Size() == 0 return c
+        var last = messaging.NoMessage()
+        var i = list.Size() - 1
+        while i >= 0 && last.IsNull() {
+            if !list.At(i).System() {
+                last = list.At(i)
+            }
+            i -= 1
+        }
+        if !last.IsNull() {
+            c.SetLastPreview(last.Preview())
+            c.SetLastAuthor(i18n.TrIn("singularity-messages", "You") if last.Outgoing() else last.AuthorName())
+            if last.Time() > c.Activity() {
+                c.SetActivity(last.Time())
+            }
+        }
+        return c
+    }
+
+    fn MarkDirty(self, channel String, conversation String) void {
+        discard self.Dirty().Add(EngineKeyOf(channel, conversation))
+        self.ScheduleSave()
+    }
+
+    fn MarkConversationsDirty(self, channel String) void {
+        discard self.DirtyChannels().Add(strings.Copy(channel))
+        self.ScheduleSave()
+    }
+
+    fn ScheduleSave(self) void {
+        if self.SaveTimer() != 0 return
+        const owner = self.Clone()
+        self.SetSaveTimer(sit.AddTimeout(0, 500, fn() bool capture($owner) {
+            owner.SetSaveTimer(0)
+            owner.Flush()
+            return false
+        }))
+    }
+
+    fn Flush(self) void {
+        const touched = cells.TextSet()
+        values.AddKeys(touched, self.DirtyChannels().Keys())
+        self.DirtyChannels().Clear()
+        for k in self.Dirty().Keys().Items() {
+            const parts = cells.Split(k, "\n", 2)
+            const list = values.ValueOr<cells.List<messaging.Message>>(self.Cache().Get(k), cells.NullList<messaging.Message>())
+            if !list.IsNull() && parts.Size() == 2 {
+                self.Store().SaveMessages(parts.At(0), parts.At(1), list)
+                discard touched.Add(parts.At(0))
+            }
+        }
+        self.Dirty().Clear()
+        for id in touched.Keys().Items() {
+            const map = values.ValueOr<cells.Map<String, messaging.Conversation>>(self.Convs().Get(id), cells.NullMap<String, messaging.Conversation>())
+            if !map.IsNull() {
+                self.Store().SaveConversations(id, map.Values())
+            }
+        }
+    }
+
+    fn Focus(self, channel String, conversation String, visible bool) void {
+        const same = channel == self.FocusChannel() && conversation == self.FocusConversation()
+        self.SetFocusVisible(visible)
+        if same && !self.WaitCancel().IsNull() {
+            if visible {
+                const ch = values.ValueOr<messaging.Channel>(self.Channels().Get(channel), messaging.NoChannel())
+                if !ch.IsNull() {
+                    const owner = self.Clone()
+                    const ch2 = ch.Clone()
+                    const conversation2 = strings.Copy(conversation)
+                    fibers.Start(fn() void capture($owner, $ch2, $conversation2) {
+                        owner.MarkRead(ch2, conversation2, false)
+                    })
+                }
+            }
+            return
+        }
+        if !self.WaitCancel().IsNull() {
+            self.WaitCancel().Cancel()
+        }
+        self.SetWaitCancel(streams.NoCancellable())
+        if self.FocusTimer() != 0 {
+            discard sit.RemoveSource(self.FocusTimer())
+        }
+        self.SetFocusTimer(0)
+        self.SetFocusChannel(strings.Copy(channel))
+        self.SetFocusConversation(strings.Copy(conversation))
+        const ch = values.ValueOr<messaging.Channel>(self.Channels().Get(channel), messaging.NoChannel())
+        if ch.IsNull() || conversation == "" return
+        if visible {
+            const owner = self.Clone()
+            const ch2 = ch.Clone()
+            const conversation2 = strings.Copy(conversation)
+            fibers.Start(fn() void capture($owner, $ch2, $conversation2) {
+                owner.MarkRead(ch2, conversation2, false)
+            })
+        }
+        self.SetWaitCancel(streams.NewCancellable())
+        if ch.Realtime() == messaging.Realtime.LongPoll {
+            const owner = self.Clone()
+            const ch2 = ch.Clone()
+            const conversation2 = strings.Copy(conversation)
+            fibers.Start(fn() void capture($owner, $ch2, $conversation2) {
+                owner.LongPoll(ch2, conversation2, owner.WaitCancel())
+            })
+        } else {
+            if ch.Realtime() == messaging.Realtime.Poll {
+                const ch3 = ch.Clone()
+                const conversation3 = strings.Copy(conversation)
+                const owner2 = self.Clone()
+                self.SetFocusTimer(sit.AddTimeoutSeconds(0, 5, fn() bool capture($ch3, $conversation3, $owner2) {
+                    const owner = owner2.Clone()
+                    const ch2 = ch3.Clone()
+                    const conversation2 = strings.Copy(conversation3)
+                    fibers.Start(fn() void capture($owner, $ch2, $conversation2) {
+                        owner.FetchNew(ch2, conversation2, true)
+                    })
+                    return true
+                }))
+            }
+        }
+    }
+
+    fn LongPoll(self, ch messaging.Channel, conversation String, cancel streams.Cancellable) void {
+        var failures = 0
+        while !cancel.IsCancelled() {
+            var after = EngineLastRemoteId(self.Messages(ch.IdValue(), conversation))
+            if after == "" {
+                self.Load(ch, conversation)
+                after = EngineLastRemoteId(self.Messages(ch.IdValue(), conversation))
+                if after == "" {
+                    EngineSleep(5, cancel)
+                    continue
+                }
+            }
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = ch.Wait(conversation, after, cancel) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const news = got
+                failures = 0
+                if news && !cancel.IsCancelled() {
+                    self.FetchNew(ch, conversation, true)
+                }
+                break
+            }
+            match failure {
+                Some(e): {
+                    if cancel.IsCancelled() return
+                    failures += 1
+                    EngineSleep(values.MinUint(60, values.UintOfI32(5 * failures)), cancel)
+                }
+                None: {}
+            }
+        }
+    }
+
+    fn MarkRead(self, ch messaging.Channel, conversation String, force bool) void {
+        const c = self.FindConversation(ch.IdValue(), conversation)
+        if c.IsNull() return
+        const last = EngineLastRemoteId(self.Messages(ch.IdValue(), conversation))
+        const had = c.Unread() > 0 || c.Mentioned()
+        c.SetUnread(0)
+        c.SetMentioned(false)
+        if had {
+            self.MarkConversationsDirty(ch.IdValue())
+            self.EmitConversationsChanged()
+        }
+        if !had && !force || !ch.Supports(32) || last == "" return
+        var failure Option<values.Fault> = .None
+        while true {
+            const done = ch.MarkRead(conversation, last, streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            discard done
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Debug("messages: read marker: " + e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn MarkUnread(self, ch messaging.Channel, conversation String) void {
+        const c = self.FindConversation(ch.IdValue(), conversation)
+        if c.IsNull() || c.Unread() > 0 return
+        c.SetUnread(1)
+        self.MarkConversationsDirty(ch.IdValue())
+        self.EmitConversationsChanged()
+    }
+
+    fn MarkAllRead(self) void {
+        for ch in self.Channels().Values().Items() {
+            const map = values.ValueOr<cells.Map<String, messaging.Conversation>>(self.Convs().Get(ch.IdValue()), cells.NullMap<String, messaging.Conversation>())
+            if map.IsNull() continue
+            for c in map.Values().Items() {
+                if c.Unread() > 0 {
+                    const owner = self.Clone()
+                    const ch2 = ch.Clone()
+                    const c2 = c.Clone()
+                    fibers.Start(fn() void capture($owner, $ch2, $c2) {
+                        owner.MarkRead(ch2, c2.IdValue(), false)
+                    })
+                }
+            }
+        }
+    }
+
+    fn Send(self, ch messaging.Channel, conversation String, text String, replyTo Option<String>) void {
+        const list = self.Messages(ch.IdValue(), conversation)
+        const pending = messaging.NewMessage()
+        pending.SetIdValue("pending-" + values.NewUuid())
+        pending.SetConversation(strings.Copy(conversation))
+        pending.SetText(strings.Copy(text))
+        pending.SetOutgoing(true)
+        pending.SetAuthorId(ch.SelfId())
+        pending.SetTime(values.RealMicros() / 1000000)
+        pending.SetState(messaging.MessageState.Pending)
+        pending.SetReplyTo(cells.Or(replyTo, ""))
+        for m in list.Items() {
+            if !replyTo.IsNone() && cells.IsText(replyTo, m.IdValue()) {
+                pending.SetReplyPreview((i18n.TrIn("singularity-messages", "You") if m.Outgoing() else m.AuthorName()) + ": " + m.Preview())
+            }
+        }
+        list.Add(pending.Clone())
+        self.MarkDirty(ch.IdValue(), conversation)
+        self.EmitMessagesChanged(ch.IdValue(), conversation)
+        self.Deliver(ch, conversation, pending)
+    }
+
+    fn Deliver(self, ch messaging.Channel, conversation String, pending messaging.Message) void {
+        const list = self.Messages(ch.IdValue(), conversation)
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = ch.Send(conversation, pending.Text(), .Some(pending.ReplyTo()) if pending.ReplyTo() != "" else .None, streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const sent = got.Clone()
+            sent.SetConversation(strings.Copy(conversation))
+            sent.SetOutgoing(true)
+            if sent.Time() == 0 {
+                sent.SetTime(pending.Time())
+            }
+            if sent.ReplyPreview() == "" {
+                sent.SetReplyPreview(pending.ReplyPreview())
+            }
+            const at = list.IndexOf(pending)
+            var known = false
+            for m in list.Items() {
+                if m.IdValue() == sent.IdValue() && sent.IdValue() != "" {
+                    known = true
+                }
+            }
+            if known {
+                if at >= 0 {
+                    discard list.RemoveAt(at)
+                }
+            } else {
+                if at >= 0 {
+                    list.Set(at, sent.Clone())
+                } else {
+                    list.Add(sent.Clone())
+                }
+            }
+            discard self.UpdatePreview(ch, conversation)
+            self.MarkDirty(ch.IdValue(), conversation)
+            self.EmitMessagesChanged(ch.IdValue(), conversation)
+            self.EmitConversationsChanged()
+            break
+        }
+        match failure {
+            Some(e): {
+                pending.SetState(messaging.MessageState.Failed)
+                self.MarkDirty(ch.IdValue(), conversation)
+                self.EmitMessagesChanged(ch.IdValue(), conversation)
+                const text = i18n.Fill1(i18n.TrIn("singularity-messages", "Not sent: %s"), e.Message)
+                if e.Matches("Singularity.Messaging.MessagingError.NETWORK") && strings.StartsWith(ch.IdValue(), "sms:modem:") {
+                    self.EmitNetworkProblem(ch.IdValue(), text)
+                } else {
+                    self.EmitProblem(ch.IdValue(), text)
+                }
+            }
+            None: {}
+        }
+    }
+
+    fn Retry(self, ch messaging.Channel, conversation String, m messaging.Message) void {
+        if m.State() != messaging.MessageState.Failed return
+        m.SetState(messaging.MessageState.Pending)
+        self.EmitMessagesChanged(ch.IdValue(), conversation)
+        const owner = self.Clone()
+        const ch2 = ch.Clone()
+        const conversation2 = strings.Copy(conversation)
+        const m2 = m.Clone()
+        fibers.Start(fn() void capture($owner, $ch2, $conversation2, $m2) {
+            owner.Deliver(ch2, conversation2, m2)
+        })
+    }
+
+    fn Discard(self, ch messaging.Channel, conversation String, m messaging.Message) void {
+        discard self.Messages(ch.IdValue(), conversation).Remove(m)
+        self.MarkDirty(ch.IdValue(), conversation)
+        self.EmitMessagesChanged(ch.IdValue(), conversation)
+    }
+
+    fn RetryFailed(self) void {
+        for ch in self.Channels().Values().Items() {
+            const map = values.ValueOr<cells.Map<String, messaging.Conversation>>(self.Convs().Get(ch.IdValue()), cells.NullMap<String, messaging.Conversation>())
+            if map.IsNull() continue
+            for c in map.Values().Items() {
+                const k = EngineKeyOf(ch.IdValue(), c.IdValue())
+                if !self.Cache().Has(k) continue
+                for m in values.ValueOr<cells.List<messaging.Message>>(self.Cache().Get(k), cells.NullList<messaging.Message>()).Copy().Items() {
+                    if m.State() == messaging.MessageState.Failed {
+                        self.Retry(ch, c.IdValue(), m)
+                    }
+                }
+            }
+        }
+    }
+
+    fn Upload(self, ch messaging.Channel, conversation String, file platform.File, caption String) void {
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = ch.Upload(conversation, file, caption, streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const m = got.Clone()
+            const batch = cells.Handles<messaging.Message>()
+            if m.IdValue() == "" {
+                m.SetIdValue("local-" + values.NewUuid())
+            }
+            batch.Add(m.Clone())
+            self.Merge(ch, conversation, batch, false)
+            if ch.Realtime() != messaging.Realtime.Push {
+                self.FetchNew(ch, conversation, false)
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                self.EmitProblem(ch.IdValue(), i18n.Fill2(i18n.TrIn("singularity-messages", "Can't send %s: %s"), cells.OrEmpty(file.GetBasename()), e.Message))
+            }
+            None: {}
+        }
+    }
+
+    fn UploadAll(self, ch messaging.Channel, conversation String, files cells.List<platform.File>, caption String) void {
+        const teams = ch.AsTeamsChannel()
+        if teams.IsNull() {
+            for i in range(0, files.Size(), 1) {
+                self.Upload(ch, conversation, files.At(i), strings.Copy(caption) if i == files.Size() - 1 else "")
+            }
+            return
+        }
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = teams.SendImages(conversation, files, caption, streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const m = got.Clone()
+            const batch = cells.Handles<messaging.Message>()
+            if m.IdValue() == "" {
+                m.SetIdValue("local-" + values.NewUuid())
+            }
+            batch.Add(m.Clone())
+            self.Merge(ch, conversation, batch, false)
+            if ch.Realtime() != messaging.Realtime.Push {
+                self.FetchNew(ch, conversation, false)
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                self.EmitProblem(ch.IdValue(), i18n.Fill1(i18n.TrIn("singularity-messages", "Can't send the images: %s"), e.Message))
+            }
+            None: {}
+        }
+    }
+
+    fn Edit(self, ch messaging.Channel, conversation String, m messaging.Message, text String) void {
+        const before = m.Text()
+        m.SetText(strings.Copy(text))
+        m.SetEdited(true)
+        self.EmitMessagesChanged(ch.IdValue(), conversation)
+        var failure Option<values.Fault> = .None
+        while true {
+            const done = ch.Edit(conversation, m.IdValue(), text, streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            discard done
+            self.MarkDirty(ch.IdValue(), conversation)
+            break
+        }
+        match failure {
+            Some(e): {
+                m.SetText(strings.Copy(before))
+                self.EmitMessagesChanged(ch.IdValue(), conversation)
+                self.EmitProblem(ch.IdValue(), e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn Remove(self, ch messaging.Channel, conversation String, m messaging.Message) void {
+        var failure Option<values.Fault> = .None
+        while true {
+            const done = ch.Remove(conversation, m.IdValue(), streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            discard done
+            m.SetDeleted(true)
+            m.SetText("")
+            m.Attachments().Clear()
+            self.MarkDirty(ch.IdValue(), conversation)
+            self.EmitMessagesChanged(ch.IdValue(), conversation)
+            break
+        }
+        match failure {
+            Some(e): {
+                self.EmitProblem(ch.IdValue(), e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn React(self, ch messaging.Channel, conversation String, m messaging.Message, emoji String) void {
+        const add = !m.OwnReactions().Has(emoji)
+        var failure Option<values.Fault> = .None
+        while true {
+            const done = ch.React(conversation, m.IdValue(), emoji, add, streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            discard done
+            const n = values.ValueOr<i32>(m.Reactions().Get(emoji), 0) if m.Reactions().Has(emoji) else 0
+            if add {
+                discard m.OwnReactions().Add(strings.Copy(emoji))
+                m.Reactions().Set(strings.Copy(emoji), n + 1)
+            } else {
+                discard m.OwnReactions().Remove(emoji)
+                if n <= 1 {
+                    discard m.Reactions().Unset(emoji)
+                } else {
+                    m.Reactions().Set(strings.Copy(emoji), n - 1)
+                }
+            }
+            self.MarkDirty(ch.IdValue(), conversation)
+            self.EmitMessagesChanged(ch.IdValue(), conversation)
+            break
+        }
+        match failure {
+            Some(e): {
+                self.EmitProblem(ch.IdValue(), e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn Start(self, ch messaging.Channel, peer String) Option<String> {
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = ch.Start(peer, streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const id = strings.Copy(got)
+            self.Refresh(ch)
+            if self.FindConversation(ch.IdValue(), id).IsNull() {
+                const c = messaging.NewConversation()
+                c.SetIdValue(strings.Copy(id))
+                c.SetTitle(strings.Copy(peer))
+                c.SetPeer(strings.Copy(peer))
+                c.SetActivity(values.RealMicros() / 1000000)
+                values.ValueOr<cells.Map<String, messaging.Conversation>>(self.Convs().Get(ch.IdValue()), cells.NullMap<String, messaging.Conversation>()).Set(strings.Copy(id), c.Clone())
+                self.MarkConversationsDirty(ch.IdValue())
+                self.EmitConversationsChanged()
+            }
+            return .Some(strings.Copy(id))
+        }
+        match failure {
+            Some(e): {
+                self.EmitProblem(ch.IdValue(), e.Message)
+                return .None
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+
+    fn Shutdown(self) void {
+        if !self.WaitCancel().IsNull() {
+            self.WaitCancel().Cancel()
+        }
+        self.Flush()
+        for ch in self.Channels().Values().Items() {
+            ch.Close()
+        }
+    }
+}
+
+fn NoEngine() Engine { Engine { cell = cells.NullCell<engineData>() } }
+
+fn engineFields() engineData {
+
+    engineData {
+        providers = cells.Handles<messaging.Provider>()
+        channels = cells.TextMap<messaging.Channel>(fn(value messaging.Channel) messaging.Channel { value.Clone() })
+        order = cells.Texts()
+        convs = cells.TextMap<cells.Map<String, messaging.Conversation>>(fn(value cells.Map<String, messaging.Conversation>) cells.Map<String, messaging.Conversation> { value.Clone() })
+        cache = cells.TextMap<cells.List<messaging.Message>>(fn(value cells.List<messaging.Message>) cells.List<messaging.Message> { value.Clone() })
+        timers = cells.TextMap<u32>(fn(value u32) u32 { value })
+        refreshing = cells.TextSet()
+        refreshAgain = cells.TextSet()
+        loadedOnce = cells.TextSet()
+        dirty = cells.TextSet()
+        dirtyChannels = cells.TextSet()
+        reported = cells.TextTable()
+        focusChannel = ""
+        focusConversation = ""
+        focusVisible = false
+        waitCancel = streams.NoCancellable()
+        focusTimer = 0
+        retryTimer = 0
+        saveTimer = 0
+        started = 0
+        discovering = false
+        discoverAgain = false
+        store = NoStore()
+        channelsChangedEvent = cells.NewSignal<bool>()
+        conversationsChangedEvent = cells.NewSignal<bool>()
+        messagesChangedEvent = cells.NewSignal<engineMessagesChanged>()
+        problemEvent = cells.NewSignal<engineProblem>()
+        networkProblemEvent = cells.NewSignal<engineNetworkProblem>()
+        arrivedEvent = cells.NewSignal<engineArrived>()
+        receivedEvent = cells.NewSignal<engineReceived>()
+    }
+}
+
+fn freshEngine() Engine {
+
+    Engine { cell = cells.NewCell(engineFields()) }
+}
+
+fn NewEngine(store Store) Engine {
+    const made = freshEngine()
+    made.SetStore(store.Clone())
+    made.SetStarted(values.RealMicros() / 1000000)
+    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_engine:94", "signal GLib.NetworkMonitor.network_changed")
+    const owner = made.Clone()
+    made.SetRetryTimer(sit.AddTimeoutSeconds(0, 60, fn() bool capture($owner) {
+        owner.RetryFailed()
+        return true
+    }))
+    made
+}
+
+fn EnginePage() i32 { 50 }
+
+fn EngineKeyOf(channel String, conversation String) String {
+    return channel + "\n" + conversation
+}
+
+fn EngineCanDelete(ch messaging.Channel) bool {
+    return ch.IsTeamsChannel() || ch.IsTalkChannel()
+}
+
+fn EngineLastRemoteId(list cells.List<messaging.Message>) String {
+    for i in range(list.Size() - 1, 0 - 1, -1) {
+        const m = list.At(i)
+        if m.State() == messaging.MessageState.Sent && m.IdValue() != "" && !strings.StartsWith(m.IdValue(), "pending-") && !strings.StartsWith(m.IdValue(), "local-") return m.IdValue()
+    }
+    return ""
+}
+
+fn EngineEchoes(local messaging.Message, remote messaging.Message) bool {
+    const placeholder = strings.StartsWith(local.IdValue(), "pending-") && local.State() == messaging.MessageState.Pending || strings.StartsWith(local.IdValue(), "local-") && local.Outgoing()
+    if !placeholder return false
+    if remote.Time() > 0 && local.Time() > 0 && values.AbsI64(remote.Time() - local.Time()) > 600 return false
+    if local.Attachments().Size() > 0 && remote.Attachments().Size() > 0 return local.Attachments().At(0).Name() == remote.Attachments().At(0).Name()
+    return local.Attachments().Size() == 0 && remote.Attachments().Size() == 0 && cells.Strip(local.Text()) == cells.Strip(remote.Text())
+}
+
+fn EngineSignature(o jsondoc.Object) String {
+    const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+    node.SetObject(o)
+    return jsondoc.ToString(node, false)
+}
+
+fn EngineSleep(seconds u32, cancel streams.Cancellable) void {
+    const id = values.NewVar<u32>(0, fn(value u32) u32 { value })
+    var handler u64 = 0
+    const waiting = fibers.Current()
+    const resume = NewSourceFunc(fn() bool capture($waiting) {
+        waiting.Resume()
+        false
+    })
+    const id2 = id.Clone()
+    const resume2 = resume.Clone()
+    id.Set(sit.AddTimeoutSeconds(0, seconds, fn() bool capture($id2, $resume2) {
+        id2.Set(0)
+        discard resume2.Call()
+        return false
+    }))
+    const id4 = id.Clone()
+    const resume4 = resume.Clone()
+    handler = cancel.OnCancelled(fn() void capture($id4, $resume4) {
+        const id3 = id4.Clone()
+        const resume3 = resume4.Clone()
+        discard sit.AddIdle(200, fn() bool capture($id3, $resume3) {
+            if id3.Get() != 0 {
+                discard sit.RemoveSource(id3.Get())
+                id3.Set(0)
+                discard resume3.Call()
+            }
+            return false
+        })
+    })
+    fibers.Pause()
+    cancel.Disconnect(handler)
+}

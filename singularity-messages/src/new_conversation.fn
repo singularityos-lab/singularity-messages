@@ -1,0 +1,290 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.messaging
+import sinty.platform
+import sinty.streams
+import sinty.values
+import sit
+import std.text as strings
+
+struct newConversationDialogStarted {
+    channel messaging.Channel
+    conversation String
+}
+
+struct newConversationDialogData {
+    engine Engine
+    choices cells.List<messaging.Channel>
+    serviceValue Option<sinty.ChoiceButton>
+    search Option<sit.SearchEntry>
+    results Option<sit.ListBox>
+    hint Option<sit.Label>
+    cancel streams.Cancellable
+    searchId u32
+    startedEvent cells.Signal<newConversationDialogStarted>
+}
+
+struct NewConversationDialog implements cells.Handle<NewConversationDialog> {
+    native Option<sinty.AppDialog>
+    cell cells.Cell<newConversationDialogData>
+
+    fn Clone(self) NewConversationDialog { NewConversationDialog { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other NewConversationDialog) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn base(self) sinty.AppDialog { values.Must(self.native) }
+
+    fn Engine(self) Engine { cells.Read(self.cell, fn(data newConversationDialogData) Engine { data.engine.Clone() }) }
+
+    fn SetEngine(self, value Engine) void { self.cell.Edit(fn(&data newConversationDialogData) void capture(value) { data.engine = value.Clone() }) }
+
+    fn Choices(self) cells.List<messaging.Channel> { cells.Read(self.cell, fn(data newConversationDialogData) cells.List<messaging.Channel> { data.choices.Clone() }) }
+
+    fn SetChoices(self, value cells.List<messaging.Channel>) void { self.cell.Edit(fn(&data newConversationDialogData) void capture(value) { data.choices = value.Clone() }) }
+
+    fn Service(self) sinty.ChoiceButton { cells.Read(self.cell, fn(data newConversationDialogData) sinty.ChoiceButton { values.Must(data.serviceValue) }) }
+
+    fn SetService(self, value sinty.ChoiceButton) void { self.cell.Edit(fn(&data newConversationDialogData) void capture(value) { data.serviceValue = .Some(value) }) }
+
+    fn Search(self) sit.SearchEntry { cells.Read(self.cell, fn(data newConversationDialogData) sit.SearchEntry { values.Must(data.search) }) }
+
+    fn SetSearch(self, value sit.SearchEntry) void { self.cell.Edit(fn(&data newConversationDialogData) void capture(value) { data.search = .Some(value) }) }
+
+    fn Results(self) sit.ListBox { cells.Read(self.cell, fn(data newConversationDialogData) sit.ListBox { values.Must(data.results) }) }
+
+    fn SetResults(self, value sit.ListBox) void { self.cell.Edit(fn(&data newConversationDialogData) void capture(value) { data.results = .Some(value) }) }
+
+    fn Hint(self) sit.Label { cells.Read(self.cell, fn(data newConversationDialogData) sit.Label { values.Must(data.hint) }) }
+
+    fn SetHint(self, value sit.Label) void { self.cell.Edit(fn(&data newConversationDialogData) void capture(value) { data.hint = .Some(value) }) }
+
+    fn Cancel(self) streams.Cancellable { cells.Read(self.cell, fn(data newConversationDialogData) streams.Cancellable { data.cancel.Clone() }) }
+
+    fn SetCancel(self, value streams.Cancellable) void { self.cell.Edit(fn(&data newConversationDialogData) void capture(value) { data.cancel = value.Clone() }) }
+
+    fn SearchId(self) u32 { cells.Read(self.cell, fn(data newConversationDialogData) u32 { data.searchId }) }
+
+    fn SetSearchId(self, value u32) void { self.cell.Edit(fn(&data newConversationDialogData) void capture(value) { data.searchId = value }) }
+
+    fn OnStarted(self, $handler fn(messaging.Channel, String) void) u64 { cells.Read(self.cell, fn(data newConversationDialogData) cells.Signal<newConversationDialogStarted> { data.startedEvent.Clone() }).Connect(fn(value newConversationDialogStarted) void capture($handler) { handler(value.channel, value.conversation) }) }
+
+    fn EmitStarted(self, channel messaging.Channel, conversation String) void { cells.Read(self.cell, fn(data newConversationDialogData) cells.Signal<newConversationDialogStarted> { data.startedEvent.Clone() }).Emit(newConversationDialogStarted { channel = channel.Clone() conversation = strings.Copy(conversation) }) }
+
+    fn ForgetStarted(self, id u64) void { cells.Read(self.cell, fn(data newConversationDialogData) cells.Signal<newConversationDialogStarted> { data.startedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data newConversationDialogData) cells.Signal<newConversationDialogStarted> { data.startedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn Current(self) messaging.Channel {
+        const i = self.Service().Selected()
+        return self.Choices().At(values.IntOfU32(i)) if i < values.UintOfI32(self.Choices().Size()) else messaging.NoChannel()
+    }
+
+    fn QueueSearch(self) void {
+        if self.SearchId() != 0 {
+            discard sit.RemoveSource(self.SearchId())
+        }
+        const owner2 = self.Clone()
+        self.SetSearchId(sit.AddTimeout(0, 250, fn() bool capture($owner2) {
+            owner2.SetSearchId(0)
+            const owner = owner2.Clone()
+            fibers.Start(fn() void capture($owner) {
+                owner.Run()
+            })
+            return false
+        }))
+    }
+
+    fn AddRow(self, peer String, title String, detail String) void {
+        const row = sinty.NewActionRow(title, cells.OrEmpty(.Some(strings.Copy(detail)) if detail != "" else .None))
+        row.SetIconName("avatar-default-symbolic")
+        const row2 = row
+        row2.Row.SetActivatable(true)
+        sinty.SetWidgetData(row2.AsWidget(), "peer", peer)
+        self.Results().Append(row2.AsWidget())
+    }
+
+    fn Run(self) void {
+        const ch = self.Current()
+        if ch.IsNull() return
+        if !self.Cancel().IsNull() {
+            self.Cancel().Cancel()
+        }
+        self.SetCancel(streams.NewCancellable())
+        const mine = self.Cancel()
+        var child Option<sit.WidgetRef> = .None
+        while true {
+            child = self.Results().GetFirstChild()
+            if !(!child.IsNone()) break
+            self.Results().Remove(values.Must(child))
+        }
+        const q = cells.Strip(self.Search().GetText())
+        if q != "" {
+            self.AddRow(q, i18n.Fill1(i18n.TrIn("singularity-messages", "Write to %s"), q), ch.Title())
+        }
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = ch.SearchPeople(q, mine) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const people = got.Clone()
+            if mine.IsCancelled() return
+            for p in people.Items() {
+                self.AddRow(p.IdValue(), p.Name(), p.Detail())
+            }
+            const note = i18n.Fill1(i18n.TrIn("singularity-messages", "Type a name to find people on %s."), ch.Title()) if people.Size() == 0 && q == "" else ""
+            self.Hint().SetLabel(note)
+            break
+        }
+        match failure {
+            Some(e): {
+                if !mine.IsCancelled() {
+                    self.Hint().SetLabel(e.Message)
+                }
+            }
+            None: {}
+        }
+    }
+
+    fn Choose(self, peer Option<String>) void {
+        const ch = self.Current()
+        if ch.IsNull() || peer.IsNone() || cells.IsText(peer, "") return
+        self.base().Window.SetSensitive(false)
+        const id = self.Engine().Start(ch, cells.OrEmpty(peer))
+        self.base().Window.SetSensitive(true)
+        if id.IsNone() {
+            self.Hint().SetLabel(i18n.TrIn("singularity-messages", "Can't start the conversation."))
+            return
+        }
+        self.EmitStarted(ch, cells.OrEmpty(id))
+        self.base().CloseDialog()
+    }
+}
+
+fn NoNewConversationDialog() NewConversationDialog { NewConversationDialog { native = .None cell = cells.NullCell<newConversationDialogData>() } }
+
+fn newConversationDialogFields() newConversationDialogData {
+
+    newConversationDialogData {
+        engine = NoEngine()
+        choices = cells.Handles<messaging.Channel>()
+        serviceValue = .None
+        search = .None
+        results = .None
+        hint = .None
+        cancel = streams.NoCancellable()
+        searchId = 0
+        startedEvent = cells.NewSignal<newConversationDialogStarted>()
+    }
+}
+
+fn freshNewConversationDialog() NewConversationDialog {
+    const base = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_src_new_conversation.vala", "base widget Singularity.Widgets.AppDialog")
+    NewConversationDialog { native = .Some(base) cell = cells.NewCell(newConversationDialogFields()) }
+}
+
+fn NewNewConversationDialog(app sit.Application, parent sit.Window, engine Engine, query String) NewConversationDialog {
+    const made = freshNewConversationDialog()
+    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_new_conversation:20", "base constructor")
+    made.SetEngine(engine.Clone())
+    made.base().Window.SetTransientFor(parent)
+    made.base().Window.SetTitle(i18n.TrIn("singularity-messages", "New Conversation"))
+    made.base().Window.SetDefaultSize(460, 520)
+    const names = sit.NewStringList(unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_new_conversation:26", "null for [String]"))
+    for ch in engine.GetChannels().Items() {
+        if !ch.Supports(64) continue
+        made.Choices().Add(ch.Clone())
+        names.Append(ch.Title())
+    }
+    const box = sit.NewBox(sit.Orientation.Vertical, 12)
+    box.SetMarginStart(18)
+    box.SetMarginEnd(18)
+    box.SetMarginBottom(18)
+    box.SetMarginTop(6)
+    const group = sinty.NewPreferencesGroup(i18n.TrIn("singularity-messages", "Write To"))
+    const row = sinty.NewActionRow(i18n.TrIn("singularity-messages", "Service"), "")
+    row.SetIconName("chat-message-new-symbolic")
+    const serviceRow = row
+    made.SetService(sinty.NewChoiceButton(sinty.ListModelOf(names)))
+    made.Service().Button.SetValign(sit.Align.Center)
+    serviceRow.AddSuffix(made.Service().AsWidget())
+    group.AddRow(serviceRow.AsWidget())
+    box.Append(group.AsWidget())
+    made.SetSearch(sit.NewSearchEntry())
+    made.Search().SetPlaceholderText(i18n.TrIn("singularity-messages", "Name, address or phone number"))
+    made.Search().SetText(query)
+    box.Append(made.Search())
+    made.SetResults(sit.NewListBox())
+    made.Results().AddCssClass("boxed-list")
+    made.Results().SetSelectionMode(sit.SelectionMode.None)
+    const owner2 = made.Clone()
+    discard made.Results().OnRowActivated(fn(row2 sit.ListBoxRow) void capture($owner2) {
+        const owner = owner2.Clone()
+        fibers.Start(fn() void capture($owner, row2) {
+            owner.Choose(sinty.WidgetData(row2, "peer"))
+        })
+    })
+    const scroll = sit.NewScrolledWindow()
+    const policy = scroll.GetPolicy()
+    scroll.SetPolicy(sit.PolicyType.Never, policy.VscrollbarPolicy)
+    scroll.SetVexpand(true)
+    scroll.SetChild(made.Results())
+    box.Append(scroll)
+    made.SetHint(sit.NewLabel(""))
+    made.Hint().AddCssClass("dim-label")
+    made.Hint().SetWrap(true)
+    made.Hint().SetXalign(0)
+    box.Append(made.Hint())
+    made.base().Content.Append(box)
+    const owner3 = made.Clone()
+    discard made.Search().OnSearchChanged(fn() void capture($owner3) {
+        owner3.QueueSearch()
+    })
+    const owner5 = made.Clone()
+    discard made.Search().OnActivate(fn() void capture($owner5) {
+        const t = cells.Strip(owner5.Search().GetText())
+        const first = owner5.Results().GetRowAtIndex(0)
+        if !first.IsNone() {
+            const owner4 = owner5.Clone()
+            fibers.Start(fn() void capture($owner4, first) {
+                owner4.Choose(sinty.WidgetData(values.Must(first), "peer"))
+            })
+        } else {
+            if t != "" {
+                const owner4 = owner5.Clone()
+                const t2 = strings.Copy(t)
+                fibers.Start(fn() void capture($owner4, $t2) {
+                    owner4.Choose(.Some(strings.Copy(t2)))
+                })
+            }
+        }
+    })
+    if platform.RegexMatchSimple("^[+0-9 ()./-]{5,}$", cells.Strip(query), 0) {
+        for i in range(0, made.Choices().Size(), 1) {
+            if made.Choices().At(i).ProviderId() == "sms" {
+                made.Service().SetSelected(values.UintOfI32(i))
+                break
+            }
+        }
+    }
+    const owner6 = made.Clone()
+    discard made.Service().Button.OnNotify("selected", fn() void capture($owner6) {
+        owner6.QueueSearch()
+    })
+    if made.Choices().Size() == 0 {
+        made.Hint().SetLabel(i18n.TrIn("singularity-messages", "None of your accounts can start new conversations here."))
+        made.Search().SetSensitive(false)
+    }
+    made.QueueSearch()
+    made
+}

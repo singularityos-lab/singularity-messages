@@ -1,0 +1,204 @@
+package main
+
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.messaging
+import sinty.numeric
+import sinty.values
+import sit
+import std.text as strings
+
+struct hubBridgeData {
+    app weakMessagesApp
+    published cells.Map<String, cells.Set<String>>
+    hidden cells.Map<String, i64>
+    flushSource u32
+}
+
+struct HubBridge implements cells.Handle<HubBridge> {
+    cell cells.Cell<hubBridgeData>
+
+    fn Clone(self) HubBridge { HubBridge { cell = self.cell.Clone() } }
+
+    fn Same(self, other HubBridge) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn App(self) MessagesApp { cells.Read(self.cell, fn(data hubBridgeData) MessagesApp { data.app.Get() }) }
+
+    fn SetApp(self, value MessagesApp) void { self.cell.Edit(fn(&data hubBridgeData) void capture(value) { data.app = value.Weak() }) }
+
+    fn Published(self) cells.Map<String, cells.Set<String>> { cells.Read(self.cell, fn(data hubBridgeData) cells.Map<String, cells.Set<String>> { data.published.Clone() }) }
+
+    fn SetPublished(self, value cells.Map<String, cells.Set<String>>) void { self.cell.Edit(fn(&data hubBridgeData) void capture(value) { data.published = value.Clone() }) }
+
+    fn Hidden(self) cells.Map<String, i64> { cells.Read(self.cell, fn(data hubBridgeData) cells.Map<String, i64> { data.hidden.Clone() }) }
+
+    fn SetHidden(self, value cells.Map<String, i64>) void { self.cell.Edit(fn(&data hubBridgeData) void capture(value) { data.hidden = value.Clone() }) }
+
+    fn FlushSource(self) u32 { cells.Read(self.cell, fn(data hubBridgeData) u32 { data.flushSource }) }
+
+    fn SetFlushSource(self, value u32) void { self.cell.Edit(fn(&data hubBridgeData) void capture(value) { data.flushSource = value }) }
+
+    fn QueueFlush(self) void {
+        if self.FlushSource() != 0 return
+        const owner = self.Clone()
+        self.SetFlushSource(sit.AddTimeout(0, 300, fn() bool capture($owner) {
+            owner.SetFlushSource(0)
+            owner.PublishAll()
+            return false
+        }))
+    }
+
+    fn PublishAll(self) void {
+        const seen = cells.TextSet()
+        for ch in self.App().Engine().GetChannels().Items() {
+            discard seen.Add(ch.IdValue())
+            self.PublishChannel(ch)
+        }
+        for id in self.Published().Keys().Copy().Items() {
+            if seen.Has(id) continue
+            for item in values.ValueOr<cells.Set<String>>(self.Published().Get(id), cells.NullSet<String>()).Keys().Items() {
+                unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:49", "function Singularity.Hub.withdraw")
+            }
+            discard self.Published().Unset(id)
+        }
+    }
+
+    fn PublishChannel(self, ch messaging.Channel) void {
+        const text = HubBridgeIsText(ch)
+        const account = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:56", "new Singularity.Hub.Account (Singularity.Hub.Account)")
+        unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:58", "assignment to Singularity.Hub.Account.icon_name")
+        unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:59", "assignment to Singularity.Hub.Account.app_id")
+        unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:60", "function Singularity.Hub.register_account")
+        const keep = cells.TextSet()
+        var n = 0
+        for entry in self.App().Engine().Entries(.Some(ch.IdValue()), "").Items() {
+            const before = n
+            n += 1
+            if before >= HubBridgeLimit() break
+            const c = entry.Conversation()
+            if c.Activity() <= 0 continue
+            const key = ch.IdValue() + "\n" + c.IdValue()
+            if self.Hidden().Has(key) && values.ValueOr<i64>(self.Hidden().Get(key), 0) >= c.Activity() continue
+            discard self.Hidden().Unset(key)
+            discard keep.Add(c.IdValue())
+            const item = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:72", "new Singularity.Hub.Item (Singularity.Hub.Item)")
+            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:73", "assignment to Singularity.Hub.Item.sender")
+            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:74", "assignment to Singularity.Hub.Item.subject")
+            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:75", "assignment to Singularity.Hub.Item.preview")
+            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:76", "assignment to Singularity.Hub.Item.timestamp")
+            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:77", "assignment to Singularity.Hub.Item.unread")
+            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:78", "assignment to Singularity.Hub.Item.count")
+            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:79", "assignment to Singularity.Hub.Item.priority")
+            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:80", "assignment to Singularity.Hub.Item.app_id")
+            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:81", "assignment to Singularity.Hub.Item.body")
+            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:82", "function Singularity.Hub.publish")
+        }
+        const before = values.ValueOr<cells.Set<String>>(self.Published().Get(ch.IdValue()), cells.NullSet<String>()) if self.Published().Has(ch.IdValue()) else cells.TextSet()
+        for id in before.Keys().Items() {
+            if !keep.Has(id) {
+                unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:86", "function Singularity.Hub.withdraw")
+            }
+        }
+        self.Published().Set(ch.IdValue(), keep.Clone())
+    }
+
+    fn BodyOf(self, ch messaging.Channel, c messaging.Conversation) String {
+        const list = self.App().Engine().Messages(ch.IdValue(), c.IdValue())
+        if list.Size() == 0 return c.LastPreview()
+        const sb = cells.NewWriter()
+        const start = numeric.MaxInt(0, list.Size() - HubBridgeBodyMessages())
+        for i in range(start, list.Size(), 1) {
+            const m = list.At(i)
+            const line = m.Preview()
+            if line == "" || m.System() continue
+            if sb.Len() > 0 {
+                sb.Append("\n\n")
+            }
+            const who = i18n.TrIn("singularity-messages", "You") if m.Outgoing() else (m.AuthorName() if m.AuthorName() != "" else c.Title())
+            sb.Append(who + "\n" + line)
+        }
+        return sb.Text() if sb.Len() > 0 else c.LastPreview()
+    }
+
+    fn OnAction(self, account String, id String, actionValue String) void {
+        if !strings.StartsWith(account, HubBridgePrefix()) return
+        const ch = self.App().Engine().Channel(cells.Substring(account, cells.Length(HubBridgePrefix()), -1))
+        if ch.IsNull() return
+        const c = self.App().Engine().FindConversation(ch.IdValue(), id)
+        if actionValue == "mark-read" {
+            const owner = self.Clone()
+            const ch2 = ch.Clone()
+            const id2 = strings.Copy(id)
+            fibers.Start(fn() void capture($owner, $ch2, $id2) {
+                owner.App().Engine().MarkRead(ch2, id2, true)
+            })
+        }
+        if actionValue == "mark-unread" {
+            self.App().Engine().MarkUnread(ch, id)
+        }
+        if actionValue == "delete" {
+            if !c.IsNull() {
+                self.Hidden().Set(ch.IdValue() + "\n" + id, c.Activity())
+            }
+        }
+        if actionValue == "restore" {
+            discard self.Hidden().Unset(ch.IdValue() + "\n" + id)
+            self.QueueFlush()
+        }
+        if actionValue == "open" || actionValue == "reply" {
+            self.App().ShowConversation(ch.IdValue(), id)
+        }
+    }
+}
+
+fn NoHubBridge() HubBridge { HubBridge { cell = cells.NullCell<hubBridgeData>() } }
+
+fn hubBridgeFields() hubBridgeData {
+
+    hubBridgeData {
+        app = NoMessagesApp().Weak()
+        published = cells.TextMap<cells.Set<String>>(fn(value cells.Set<String>) cells.Set<String> { value.Clone() })
+        hidden = cells.TextMap<i64>(fn(value i64) i64 { value })
+        flushSource = 0
+    }
+}
+
+fn freshHubBridge() HubBridge {
+
+    HubBridge { cell = cells.NewCell(hubBridgeFields()) }
+}
+
+fn NewHubBridge(app MessagesApp) HubBridge {
+    const made = freshHubBridge()
+    made.SetApp(app.Clone())
+    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:17", "function Singularity.Hub.install_action")
+    const owner = made.Clone()
+    discard app.Engine().OnConversationsChanged(fn() void capture($owner) { discard owner.QueueFlush() })
+    const owner2 = made.Clone()
+    discard app.Engine().OnChannelsChanged(fn() void capture($owner2) { discard owner2.QueueFlush() })
+    const owner3 = made.Clone()
+    discard app.Engine().OnMessagesChanged(fn(channel String, conversation String) void capture($owner3) {
+        owner3.QueueFlush()
+    })
+    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_hub_bridge:21", "function GLib.Bus.watch_name")
+    made
+}
+
+fn HubBridgeLimit() i32 { 40 }
+
+fn HubBridgeBodyMessages() i32 { 12 }
+
+fn HubBridgePrefix() String { "messages:" }
+
+fn HubBridgeHubAccount(ch messaging.Channel) String {
+    return HubBridgePrefix() + ch.IdValue()
+}
+
+fn HubBridgeIsText(ch messaging.Channel) bool {
+    return ch.ProviderId() == "sms" || ch.ProviderId() == "modem"
+}

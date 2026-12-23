@@ -1,0 +1,454 @@
+package main
+
+import sinty.cells
+import sinty.collab
+import sinty.i18n
+import sinty.jsondoc
+import sinty.messaging
+import sinty.streams
+import sinty.values
+import sit
+import std.text as strings
+
+struct nearbyPeersChannelGroupMessage {
+    person String
+    group String
+    title String
+    author String
+    text String
+    messageId String
+}
+
+struct nearbyPeersProviderData {
+    channel NearbyPeersChannel
+}
+
+struct NearbyPeersProvider implements cells.Handle<NearbyPeersProvider> {
+    base messaging.Provider
+    cell cells.Cell<nearbyPeersProviderData>
+
+    fn Clone(self) NearbyPeersProvider { NearbyPeersProvider { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other NearbyPeersProvider) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Channel(self) NearbyPeersChannel { cells.Read(self.cell, fn(data nearbyPeersProviderData) NearbyPeersChannel { data.channel.Clone() }) }
+
+    fn SetChannel(self, value NearbyPeersChannel) void { self.cell.Edit(fn(&data nearbyPeersProviderData) void capture(value) { data.channel = value.Clone() }) }
+
+    fn IdValue(self) String {
+        return "nearby"
+    }
+
+    fn Name(self) String {
+        return i18n.TrIn("singularity-messages", "Nearby Computers")
+    }
+
+    fn IconName(self) String {
+        return "computer-symbolic"
+    }
+
+    fn Discover(self) Result<cells.List<messaging.Channel>, values.Fault> {
+        const list = cells.Handles<messaging.Channel>()
+        if !collab.ClientInstalled() return .Ok(list)
+        if self.Channel().IsNull() {
+            self.SetChannel(NewNearbyPeersChannel())
+            SetNearbyPeersProviderInstance(self.Channel())
+            const owner = self.Clone()
+            discard collab.ClientGetDefault().OnPeopleChanged(fn() void capture($owner) {
+                owner.Channel().base.EmitConversationsChanged()
+            })
+        }
+        list.Add(self.Channel().base.Clone())
+        return .Ok(list)
+    }
+}
+
+fn NoNearbyPeersProvider() NearbyPeersProvider { NearbyPeersProvider { base = messaging.NoProvider() cell = cells.NullCell<nearbyPeersProviderData>() } }
+
+fn nearbyPeersProviderFields() nearbyPeersProviderData {
+
+    nearbyPeersProviderData {
+        channel = NoNearbyPeersChannel()
+    }
+}
+
+fn freshNearbyPeersProvider() NearbyPeersProvider {
+    const cell0 = cells.NewCell(nearbyPeersProviderFields())
+    NearbyPeersProvider { base = messaging.FreshProvider() cell = cell0 }
+}
+
+/// Gives the provider its name and the way it finds channels.
+fn implementNearbyPeersProvider(provider NearbyPeersProvider) void {
+    const weak = provider.base.Weak()
+    const cell = provider.cell.Clone()
+    provider.base.Implement(provider.IdValue(), provider.Name(), provider.IconName(), fn() Result<cells.List<messaging.Channel>, values.Fault> capture($weak, $cell) {
+        NearbyPeersProvider { base = weak.Get() cell = cell.Clone() }.Discover()
+    })
+}
+
+fn NewNearbyPeersProvider() NearbyPeersProvider {
+    const made = freshNearbyPeersProvider()
+    implementNearbyPeersProvider(made)
+    made
+}
+
+@threadlocal
+var nearbyPeersProviderInstanceKept NearbyPeersChannel = NoNearbyPeersChannel()
+
+fn NearbyPeersProviderInstance() NearbyPeersChannel { nearbyPeersProviderInstanceKept.With(fn(value NearbyPeersChannel) NearbyPeersChannel { value.Clone() }) }
+
+fn SetNearbyPeersProviderInstance(fresh NearbyPeersChannel) void {
+    nearbyPeersProviderInstanceKept.Edit(fn(&value NearbyPeersChannel) void capture(fresh) { value = fresh.Clone() })
+}
+
+struct nearbyPeersChannelData {
+    path String
+    convs cells.Map<String, messaging.Conversation>
+    logs cells.Map<String, cells.List<messaging.Message>>
+    saveId u32
+    groupMessageEvent cells.Signal<nearbyPeersChannelGroupMessage>
+}
+
+struct NearbyPeersChannel implements cells.Handle<NearbyPeersChannel> {
+    base messaging.Channel
+    cell cells.Cell<nearbyPeersChannelData>
+
+    fn Clone(self) NearbyPeersChannel { NearbyPeersChannel { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other NearbyPeersChannel) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Path(self) String { cells.Read(self.cell, fn(data nearbyPeersChannelData) String { strings.Copy(data.path) }) }
+
+    fn SetPath(self, value String) void { self.cell.Edit(fn(&data nearbyPeersChannelData) void capture(value) { data.path = strings.Copy(value) }) }
+
+    fn Convs(self) cells.Map<String, messaging.Conversation> { cells.Read(self.cell, fn(data nearbyPeersChannelData) cells.Map<String, messaging.Conversation> { data.convs.Clone() }) }
+
+    fn SetConvs(self, value cells.Map<String, messaging.Conversation>) void { self.cell.Edit(fn(&data nearbyPeersChannelData) void capture(value) { data.convs = value.Clone() }) }
+
+    fn Logs(self) cells.Map<String, cells.List<messaging.Message>> { cells.Read(self.cell, fn(data nearbyPeersChannelData) cells.Map<String, cells.List<messaging.Message>> { data.logs.Clone() }) }
+
+    fn SetLogs(self, value cells.Map<String, cells.List<messaging.Message>>) void { self.cell.Edit(fn(&data nearbyPeersChannelData) void capture(value) { data.logs = value.Clone() }) }
+
+    fn SaveId(self) u32 { cells.Read(self.cell, fn(data nearbyPeersChannelData) u32 { data.saveId }) }
+
+    fn SetSaveId(self, value u32) void { self.cell.Edit(fn(&data nearbyPeersChannelData) void capture(value) { data.saveId = value }) }
+
+    fn OnGroupMessage(self, $handler fn(String, String, String, String, String, String) void) u64 { cells.Read(self.cell, fn(data nearbyPeersChannelData) cells.Signal<nearbyPeersChannelGroupMessage> { data.groupMessageEvent.Clone() }).Connect(fn(value nearbyPeersChannelGroupMessage) void capture($handler) { handler(value.person, value.group, value.title, value.author, value.text, value.messageId) }) }
+
+    fn EmitGroupMessage(self, person String, group String, title String, author String, text String, messageId String) void { cells.Read(self.cell, fn(data nearbyPeersChannelData) cells.Signal<nearbyPeersChannelGroupMessage> { data.groupMessageEvent.Clone() }).Emit(nearbyPeersChannelGroupMessage { person = strings.Copy(person) group = strings.Copy(group) title = strings.Copy(title) author = strings.Copy(author) text = strings.Copy(text) messageId = strings.Copy(messageId) }) }
+
+    fn ForgetGroupMessage(self, id u64) void { cells.Read(self.cell, fn(data nearbyPeersChannelData) cells.Signal<nearbyPeersChannelGroupMessage> { data.groupMessageEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data nearbyPeersChannelData) cells.Signal<nearbyPeersChannelGroupMessage> { data.groupMessageEvent.Clone() }).Disconnect(id)
+        self.base.DisconnectHandler(id)
+    }
+
+    fn Load(self) void {
+        var text Option<String> = .None
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = values.ReadFile(self.Path()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            text = .Some(got.Text())
+            if !true return
+            const parser = jsondoc.NewParser()
+            const got2 = parser.LoadFromData(cells.OrEmpty(text)) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const root = parser.GetRoot().GetObject()
+            for n in RestArr(root, "conversations").GetElements().Items() {
+                const o = n.GetObject()
+                const c = messaging.ConversationFromJson(o)
+                self.Convs().Set(c.IdValue(), c.Clone())
+                const log = cells.Handles<messaging.Message>()
+                for mn in RestArr(o, "messages").GetElements().Items() {
+                    log.Add(messaging.MessageFromJson(mn.GetObject()))
+                }
+                self.Logs().Set(c.IdValue(), log.Clone())
+            }
+            break
+        }
+    }
+
+    fn QueueSave(self) void {
+        if self.SaveId() != 0 return
+        const owner = self.Clone()
+        self.SetSaveId(sit.AddTimeout(0, 400, fn() bool capture($owner) {
+            owner.SetSaveId(0)
+            owner.Save()
+            return false
+        }))
+    }
+
+    fn Save(self) void {
+        const arr = jsondoc.NewArray()
+        for c in self.Convs().Values().Items() {
+            const o = c.ToJson()
+            const ma = jsondoc.NewArray()
+            const log = values.ValueOr<cells.List<messaging.Message>>(self.Logs().Get(c.IdValue()), cells.NullList<messaging.Message>())
+            if !log.IsNull() {
+                for m in log.Items() {
+                    ma.AddObjectElement(m.ToJson())
+                }
+            }
+            o.SetArrayMember("messages", ma)
+            arr.AddObjectElement(o)
+        }
+        const root = jsondoc.NewObject()
+        root.SetArrayMember("conversations", arr)
+        StoreWriteJson(self.Path(), root)
+    }
+
+    fn ConversationFor(self, person String, name String) messaging.Conversation {
+        var c = values.ValueOr<messaging.Conversation>(self.Convs().Get(person), messaging.NoConversation())
+        if c.IsNull() {
+            c = messaging.NewConversation()
+            c.SetIdValue(strings.Copy(person))
+            c.SetPeer(strings.Copy(person))
+            c.SetKind(messaging.ConversationKind.Direct)
+            self.Convs().Set(strings.Copy(person), c.Clone())
+            self.Logs().Set(strings.Copy(person), cells.Handles<messaging.Message>())
+        }
+        if name != "" {
+            c.SetTitle(strings.Copy(name))
+        }
+        if c.Title() == "" {
+            c.SetTitle(NearbyPeersChannelNameOf(person))
+        }
+        return c
+    }
+
+    fn Append(self, c messaging.Conversation, m messaging.Message) void {
+        const log = values.ValueOr<cells.List<messaging.Message>>(self.Logs().Get(c.IdValue()), cells.NullList<messaging.Message>())
+        log.Add(m.Clone())
+        while log.Size() > NearbyPeersChannelKeep() {
+            discard log.RemoveAt(0)
+        }
+        c.SetActivity(m.Time())
+        c.SetLastPreview(m.Preview())
+        c.SetLastAuthor(i18n.TrIn("singularity-messages", "You") if m.Outgoing() else m.AuthorName())
+        self.QueueSave()
+    }
+
+    fn Receive(self, person String, name String, payload String) void {
+        const o = collab.SharedDecode(payload)
+        if o.IsNull() return
+        const group = RestStr(o, "group", "")
+        if group != "" {
+            const author = RestStr(o, "author", strings.Copy(name) if name != "" else NearbyPeersChannelNameOf(person))
+            self.EmitGroupMessage(person, group, RestStr(o, "group_title", ""), author, RestStr(o, "text", ""), RestStr(o, "id", values.NewUuid()))
+            return
+        }
+        const c = self.ConversationFor(person, name)
+        const m = messaging.NewMessage()
+        m.SetIdValue(RestStr(o, "id", values.NewUuid()))
+        m.SetConversation(strings.Copy(person))
+        m.SetAuthorId(strings.Copy(person))
+        m.SetAuthorName(c.Title())
+        m.SetText(RestStr(o, "text", ""))
+        m.SetTime(values.RealMicros() / 1000000)
+        m.SetReplyTo(RestStr(o, "reply", ""))
+        m.SetReplyPreview(RestStr(o, "reply_preview", ""))
+        for existing in values.ValueOr<cells.List<messaging.Message>>(self.Logs().Get(c.IdValue()), cells.NullList<messaging.Message>()).Items() {
+            if existing.IdValue() == m.IdValue() return
+        }
+        c.SetUnread(c.Unread() + 1)
+        self.Append(c, m)
+        const batch = cells.Handles<messaging.Message>()
+        batch.Add(m.Clone())
+        self.base.EmitIncoming(person, batch)
+        self.base.EmitConversationsChanged()
+    }
+
+    fn Conversations(self, cancel streams.Cancellable) Result<cells.List<messaging.Conversation>, values.Fault> {
+        const list = cells.Handles<messaging.Conversation>()
+        for c in self.Convs().Values().Items() {
+            list.Add(c.Clone())
+        }
+        return .Ok(list)
+    }
+
+    fn Messages(self, conversation String, after Option<String>, limit i32, cancel streams.Cancellable) Result<cells.List<messaging.Message>, values.Fault> {
+        const list = cells.Handles<messaging.Message>()
+        const log = values.ValueOr<cells.List<messaging.Message>>(self.Logs().Get(conversation), cells.NullList<messaging.Message>())
+        if log.IsNull() return .Ok(list)
+        var take = after.IsNone() || cells.IsText(after, "")
+        for m in log.Items() {
+            if take {
+                list.Add(m.Clone())
+            } else {
+                if cells.IsText(after, m.IdValue()) {
+                    take = true
+                }
+            }
+        }
+        if list.Size() > limit return .Ok(list.Slice(list.Size() - limit, list.Size()))
+        return .Ok(list)
+    }
+
+    fn Send(self, conversation String, text String, replyTo Option<String>, cancel streams.Cancellable) Result<messaging.Message, values.Fault> {
+        const c = self.ConversationFor(conversation, "")
+        const m = messaging.NewMessage()
+        m.SetIdValue(values.NewUuid())
+        m.SetConversation(strings.Copy(conversation))
+        m.SetAuthorId("me")
+        m.SetText(strings.Copy(text))
+        m.SetOutgoing(true)
+        m.SetTime(values.RealMicros() / 1000000)
+        const o = jsondoc.NewObject()
+        o.SetStringMember("id", m.IdValue())
+        o.SetStringMember("text", text)
+        if !replyTo.IsNone() && !cells.IsText(replyTo, "") {
+            o.SetStringMember("reply", cells.OrEmpty(replyTo))
+            for prev in values.ValueOr<cells.List<messaging.Message>>(self.Logs().Get(c.IdValue()), cells.NullList<messaging.Message>()).Items() {
+                if cells.IsText(replyTo, prev.IdValue()) {
+                    m.SetReplyTo(cells.OrEmpty(replyTo))
+                    m.SetReplyPreview(prev.Preview())
+                    o.SetStringMember("reply_preview", m.ReplyPreview())
+                }
+            }
+        }
+        const done = collab.ClientGetDefault().Send(conversation, "Message", "", collab.SharedEncode(o), text) else fault { return .Err(fault) }
+        discard done
+        self.Append(c, m)
+        return .Ok(m)
+    }
+
+    fn SendGroup(self, person String, group String, title String, author String, text String, messageId String) Result<bool, values.Fault> {
+        const o = jsondoc.NewObject()
+        o.SetStringMember("id", messageId)
+        o.SetStringMember("text", text)
+        o.SetStringMember("group", group)
+        o.SetStringMember("group_title", title)
+        o.SetStringMember("author", author)
+        const done = collab.ClientGetDefault().Send(person, "Message", title, collab.SharedEncode(o), author + ": " + text) else fault { return .Err(fault) }
+        discard done
+        .Ok(true)
+    }
+
+    fn TitleOf(self, person String) String {
+        const c = values.ValueOr<messaging.Conversation>(self.Convs().Get(person), messaging.NoConversation())
+        return c.Title() if !c.IsNull() && c.Title() != "" else NearbyPeersChannelNameOf(person)
+    }
+
+    fn MarkRead(self, conversation String, message String, cancel streams.Cancellable) Result<bool, values.Fault> {
+        const c = values.ValueOr<messaging.Conversation>(self.Convs().Get(conversation), messaging.NoConversation())
+        if !c.IsNull() && c.Unread() != 0 {
+            c.SetUnread(0)
+            self.QueueSave()
+        }
+        .Ok(true)
+    }
+
+    fn Start(self, peer String, cancel streams.Cancellable) Result<String, values.Fault> {
+        discard self.ConversationFor(peer, NearbyPeersChannelNameOf(peer))
+        self.QueueSave()
+        return .Ok(strings.Copy(peer))
+    }
+
+    fn SearchPeople(self, query String, cancel streams.Cancellable) Result<cells.List<messaging.Peer>, values.Fault> {
+        const list = cells.Handles<messaging.Peer>()
+        const q = values.Down(query)
+        for p in collab.ClientGetDefault().People().Items() {
+            if q == "" || strings.Contains(values.Down(p.Name()), q) {
+                list.Add(messaging.NewPeer(p.IdValue(), p.Name(), p.ProviderName()))
+            }
+        }
+        return .Ok(list)
+    }
+
+    fn Close(self) void {
+        if self.SaveId() != 0 {
+            discard sit.RemoveSource(self.SaveId())
+            self.SetSaveId(0)
+            self.Save()
+        }
+    }
+}
+
+fn NoNearbyPeersChannel() NearbyPeersChannel { NearbyPeersChannel { base = messaging.NoChannel() cell = cells.NullCell<nearbyPeersChannelData>() } }
+
+fn nearbyPeersChannelFields() nearbyPeersChannelData {
+
+    nearbyPeersChannelData {
+        path = ""
+        convs = cells.TextMap<messaging.Conversation>(fn(value messaging.Conversation) messaging.Conversation { value.Clone() })
+        logs = cells.TextMap<cells.List<messaging.Message>>(fn(value cells.List<messaging.Message>) cells.List<messaging.Message> { value.Clone() })
+        saveId = 0
+        groupMessageEvent = cells.NewSignal<nearbyPeersChannelGroupMessage>()
+    }
+}
+
+fn freshNearbyPeersChannel() NearbyPeersChannel {
+    const cell0 = cells.NewCell(nearbyPeersChannelFields())
+    NearbyPeersChannel { base = messaging.FreshChannel() cell = cell0 }
+}
+
+struct weakNearbyPeersChannel {
+    base messaging.WeakChannel
+    cell cells.Cell<nearbyPeersChannelData>
+
+    fn Clone(self) weakNearbyPeersChannel { weakNearbyPeersChannel { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Get(self) NearbyPeersChannel { NearbyPeersChannel { base = self.base.Get() cell = self.cell.Clone() } }
+}
+
+fn weakNearbyPeersChannelOf(channel NearbyPeersChannel) weakNearbyPeersChannel { weakNearbyPeersChannel { base = channel.base.Weak() cell = channel.cell.Clone() } }
+
+/// Gives the channel its own operations, which do not keep it alive.
+fn implementNearbyPeersChannel(channel NearbyPeersChannel) void {
+    const owner = weakNearbyPeersChannelOf(channel)
+    const owner2 = weakNearbyPeersChannelOf(channel)
+    const owner3 = weakNearbyPeersChannelOf(channel)
+    var actions = messaging.NewChannelActions(
+        fn(cancel streams.Cancellable) Result<cells.List<messaging.Conversation>, values.Fault> capture($owner) { owner.Get().Conversations(cancel) },
+        fn(conversation String, after Option<String>, limit i32, cancel streams.Cancellable) Result<cells.List<messaging.Message>, values.Fault> capture($owner2) { owner2.Get().Messages(conversation, after, limit, cancel) },
+        fn(conversation String, text String, replyTo Option<String>, cancel streams.Cancellable) Result<messaging.Message, values.Fault> capture($owner3) { owner3.Get().Send(conversation, text, replyTo, cancel) }
+    )
+    const owner4 = weakNearbyPeersChannelOf(channel)
+    actions.MarkRead = .Some(fn(conversation String, message String, cancel streams.Cancellable) Result<bool, values.Fault> capture($owner4) { owner4.Get().MarkRead(conversation, message, cancel) })
+    const owner5 = weakNearbyPeersChannelOf(channel)
+    actions.Start = .Some(fn(peer String, cancel streams.Cancellable) Result<String, values.Fault> capture($owner5) { owner5.Get().Start(peer, cancel) })
+    const owner6 = weakNearbyPeersChannelOf(channel)
+    actions.SearchPeople = .Some(fn(query String, cancel streams.Cancellable) Result<cells.List<messaging.Peer>, values.Fault> capture($owner6) { owner6.Get().SearchPeople(query, cancel) })
+    const owner7 = weakNearbyPeersChannelOf(channel)
+    actions.Close = .Some(fn() void capture($owner7) { owner7.Get().Close() })
+    channel.base.Implement($actions)
+}
+
+fn NewNearbyPeersChannel() NearbyPeersChannel {
+    const made = freshNearbyPeersChannel()
+    implementNearbyPeersChannel(made)
+    made.base.SetIdValue("nearby:local")
+    made.base.SetProviderId("nearby")
+    made.base.SetTitle(i18n.TrIn("singularity-messages", "Nearby Computers"))
+    made.base.SetIconName("computer-symbolic")
+    made.base.SetSelfId("me")
+    made.base.SetFeatures(2 | 64)
+    made.base.SetRealtime(messaging.Realtime.Push)
+    made.base.SetPollSeconds(300)
+    made.SetPath(values.JoinPath([values.UserDataDirectory(), "singularity", "messages", "nearby.json"]))
+    made.Load()
+    made
+}
+
+fn NearbyPeersChannelKeep() i32 { 1000 }
+
+fn NearbyPeersChannelNameOf(person String) String {
+    for p in collab.ClientGetDefault().People().Items() {
+        if p.IdValue() == person return p.Name()
+    }
+    return i18n.TrIn("singularity-messages", "Nearby Computer")
+}

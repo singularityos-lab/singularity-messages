@@ -1,0 +1,969 @@
+package main
+
+import gvariant
+import sinty
+import sinty.appcore
+import sinty.cells
+import sinty.collab
+import sinty.fibers
+import sinty.i18n
+import sinty.jsondoc
+import sinty.messaging
+import sinty.platform
+import sinty.values
+import sit
+import std.text as strings
+
+struct messagesBusData {
+    app weakMessagesApp
+}
+
+struct MessagesBus implements cells.Handle<MessagesBus> {
+    cell cells.Cell<messagesBusData>
+
+    fn Clone(self) MessagesBus { MessagesBus { cell = self.cell.Clone() } }
+
+    fn Same(self, other MessagesBus) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn App(self) MessagesApp { cells.Read(self.cell, fn(data messagesBusData) MessagesApp { data.app.Get() }) }
+
+    fn SetApp(self, value MessagesApp) void { self.cell.Edit(fn(&data messagesBusData) void capture(value) { data.app = value.Weak() }) }
+
+    fn OpenConversation(self, channel String, conversation String) Result<bool, values.Fault> {
+        self.App().ShowConversation(channel, conversation)
+        .Ok(true)
+    }
+
+    fn Compose(self, person String, address String, text String) Result<bool, values.Fault> {
+        self.App().Compose(person, address, text)
+        .Ok(true)
+    }
+
+    fn Send(self, channel String, conversation String, text String) Result<bool, values.Fault> {
+        self.App().base().Hold()
+        var ch = self.App().Engine().Channel(channel)
+        if ch.IsNull() {
+            self.App().Engine().Discover()
+            ch = self.App().Engine().Channel(channel)
+        }
+        if ch.IsNull() {
+            self.App().base().Release()
+            return .Err(values.NewFault("Singularity.Messaging.MessagingError.NOT_FOUND", "unknown account"))
+        }
+        if self.App().Engine().FindConversation(channel, conversation).IsNull() {
+            discard self.App().Engine().Start(ch, conversation)
+        }
+        self.App().Engine().Send(ch, conversation, text, .None)
+        self.App().base().Release()
+        .Ok(true)
+    }
+
+    fn UnreadCount(self) Result<i32, values.Fault> {
+        return .Ok(self.App().Engine().UnreadTotal())
+    }
+}
+
+fn NoMessagesBus() MessagesBus { MessagesBus { cell = cells.NullCell<messagesBusData>() } }
+
+fn messagesBusFields() messagesBusData {
+
+    messagesBusData {
+        app = NoMessagesApp().Weak()
+    }
+}
+
+fn freshMessagesBus() MessagesBus {
+
+    MessagesBus { cell = cells.NewCell(messagesBusFields()) }
+}
+
+fn NewMessagesBus(app MessagesApp) MessagesBus {
+    const made = freshMessagesBus()
+    made.SetApp(app.Clone())
+    made
+}
+
+struct messageCollabBusData {
+    app weakMessagesApp
+}
+
+struct MessageCollabBus implements cells.Handle<MessageCollabBus> {
+    cell cells.Cell<messageCollabBusData>
+
+    fn Clone(self) MessageCollabBus { MessageCollabBus { cell = self.cell.Clone() } }
+
+    fn Same(self, other MessageCollabBus) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn App(self) MessagesApp { cells.Read(self.cell, fn(data messageCollabBusData) MessagesApp { data.app.Get() }) }
+
+    fn SetApp(self, value MessagesApp) void { self.cell.Edit(fn(&data messageCollabBusData) void capture(value) { data.app = value.Weak() }) }
+
+    fn Receive(self, person String, payload String, from String) Result<bool, values.Fault> {
+        self.App().ReceiveNearby(person, payload, from)
+        .Ok(true)
+    }
+
+    fn Join(self, session String, title String, snapshot String, role String, from String) Result<bool, values.Fault> {
+        return .Err(values.NewFault("GLib.IOError.NOT_SUPPORTED", "messages are not shared in a session"))
+    }
+}
+
+fn NoMessageCollabBus() MessageCollabBus { MessageCollabBus { cell = cells.NullCell<messageCollabBusData>() } }
+
+fn messageCollabBusFields() messageCollabBusData {
+
+    messageCollabBusData {
+        app = NoMessagesApp().Weak()
+    }
+}
+
+fn freshMessageCollabBus() MessageCollabBus {
+
+    MessageCollabBus { cell = cells.NewCell(messageCollabBusFields()) }
+}
+
+fn NewMessageCollabBus(app MessagesApp) MessageCollabBus {
+    const made = freshMessageCollabBus()
+    made.SetApp(app.Clone())
+    made
+}
+
+struct weakMessagesApp {
+    native Option<sinty.Application>
+    cell cells.Weak<messagesAppData>
+
+    fn Clone(self) weakMessagesApp { weakMessagesApp { native = self.native cell = self.cell.Clone() } }
+
+    fn Get(self) MessagesApp { MessagesApp { native = self.native cell = self.cell.Get() } }
+}
+
+struct messagesAppData {
+    store Store
+    engine Engine
+    hub HubBridge
+    avatars Avatars
+    notifier Notifier
+    plugins Option<Unported_Singularity_AppPluginHost>
+    drafts cells.Map<String, String>
+    pluginProviders cells.Map<String, messaging.Provider>
+    busId u32
+    collabId u32
+    startedEngine bool
+    pendingAction Option<String>
+    recentMessages cells.Map<String, messaging.Message>
+    recentOrder cells.List<String>
+    pins cells.Set<String>
+    pinsLoaded bool
+}
+
+struct MessagesApp implements cells.Handle<MessagesApp> {
+    native Option<sinty.Application>
+    cell cells.Cell<messagesAppData>
+
+    fn Clone(self) MessagesApp { MessagesApp { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other MessagesApp) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn base(self) sinty.Application { values.Must(self.native) }
+
+    fn Weak(self) weakMessagesApp { weakMessagesApp { native = self.native cell = self.cell.Weak() } }
+
+    fn Store(self) Store { cells.Read(self.cell, fn(data messagesAppData) Store { data.store.Clone() }) }
+
+    fn SetStore(self, value Store) void { self.cell.Edit(fn(&data messagesAppData) void capture(value) { data.store = value.Clone() }) }
+
+    fn Engine(self) Engine { cells.Read(self.cell, fn(data messagesAppData) Engine { data.engine.Clone() }) }
+
+    fn SetEngine(self, value Engine) void { self.cell.Edit(fn(&data messagesAppData) void capture(value) { data.engine = value.Clone() }) }
+
+    fn Hub(self) HubBridge { cells.Read(self.cell, fn(data messagesAppData) HubBridge { data.hub.Clone() }) }
+
+    fn SetHub(self, value HubBridge) void { self.cell.Edit(fn(&data messagesAppData) void capture(value) { data.hub = value.Clone() }) }
+
+    fn Avatars(self) Avatars { cells.Read(self.cell, fn(data messagesAppData) Avatars { data.avatars.Clone() }) }
+
+    fn SetAvatars(self, value Avatars) void { self.cell.Edit(fn(&data messagesAppData) void capture(value) { data.avatars = value.Clone() }) }
+
+    fn Notifier(self) Notifier { cells.Read(self.cell, fn(data messagesAppData) Notifier { data.notifier.Clone() }) }
+
+    fn SetNotifier(self, value Notifier) void { self.cell.Edit(fn(&data messagesAppData) void capture(value) { data.notifier = value.Clone() }) }
+
+    fn Plugins(self) Unported_Singularity_AppPluginHost { cells.Read(self.cell, fn(data messagesAppData) Unported_Singularity_AppPluginHost { values.Must(data.plugins) }) }
+
+    fn SetPlugins(self, value Unported_Singularity_AppPluginHost) void { self.cell.Edit(fn(&data messagesAppData) void capture(value) { data.plugins = .Some(value) }) }
+
+    fn Drafts(self) cells.Map<String, String> { cells.Read(self.cell, fn(data messagesAppData) cells.Map<String, String> { data.drafts.Clone() }) }
+
+    fn SetDrafts(self, value cells.Map<String, String>) void { self.cell.Edit(fn(&data messagesAppData) void capture(value) { data.drafts = value.Clone() }) }
+
+    fn PluginProviders(self) cells.Map<String, messaging.Provider> { cells.Read(self.cell, fn(data messagesAppData) cells.Map<String, messaging.Provider> { data.pluginProviders.Clone() }) }
+
+    fn SetPluginProviders(self, value cells.Map<String, messaging.Provider>) void { self.cell.Edit(fn(&data messagesAppData) void capture(value) { data.pluginProviders = value.Clone() }) }
+
+    fn BusId(self) u32 { cells.Read(self.cell, fn(data messagesAppData) u32 { data.busId }) }
+
+    fn SetBusId(self, value u32) void { self.cell.Edit(fn(&data messagesAppData) void capture(value) { data.busId = value }) }
+
+    fn CollabId(self) u32 { cells.Read(self.cell, fn(data messagesAppData) u32 { data.collabId }) }
+
+    fn SetCollabId(self, value u32) void { self.cell.Edit(fn(&data messagesAppData) void capture(value) { data.collabId = value }) }
+
+    fn StartedEngine(self) bool { cells.Read(self.cell, fn(data messagesAppData) bool { data.startedEngine }) }
+
+    fn SetStartedEngine(self, value bool) void { self.cell.Edit(fn(&data messagesAppData) void capture(value) { data.startedEngine = value }) }
+
+    fn PendingAction(self) Option<String> { cells.Read(self.cell, fn(data messagesAppData) Option<String> { cells.CopyOption(data.pendingAction) }) }
+
+    fn SetPendingAction(self, value Option<String>) void { self.cell.Edit(fn(&data messagesAppData) void capture(value) { data.pendingAction = cells.CopyOption(value) }) }
+
+    fn RecentMessages(self) cells.Map<String, messaging.Message> { cells.Read(self.cell, fn(data messagesAppData) cells.Map<String, messaging.Message> { data.recentMessages.Clone() }) }
+
+    fn SetRecentMessages(self, value cells.Map<String, messaging.Message>) void { self.cell.Edit(fn(&data messagesAppData) void capture(value) { data.recentMessages = value.Clone() }) }
+
+    fn RecentOrder(self) cells.List<String> { cells.Read(self.cell, fn(data messagesAppData) cells.List<String> { data.recentOrder.Clone() }) }
+
+    fn SetRecentOrder(self, value cells.List<String>) void { self.cell.Edit(fn(&data messagesAppData) void capture(value) { data.recentOrder = value.Clone() }) }
+
+    fn Pins(self) cells.Set<String> { cells.Read(self.cell, fn(data messagesAppData) cells.Set<String> { data.pins.Clone() }) }
+
+    fn SetPins(self, value cells.Set<String>) void { self.cell.Edit(fn(&data messagesAppData) void capture(value) { data.pins = value.Clone() }) }
+
+    fn PinsLoaded(self) bool { cells.Read(self.cell, fn(data messagesAppData) bool { data.pinsLoaded }) }
+
+    fn SetPinsLoaded(self, value bool) void { self.cell.Edit(fn(&data messagesAppData) void capture(value) { data.pinsLoaded = value }) }
+
+    fn HandleLocalOptions(self, options appcore.VariantDict) i32 {
+        if !options.Contains("new-conversation") return -1
+        var failure Option<values.Fault> = .None
+        while true {
+            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:83", "call GLib.Application.register")
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn("messages: " + e.Message)
+                return 1
+            }
+            None: {}
+        }
+        if self.base().Native.GetIsRemote() {
+            self.base().Native.ActivateAction("new-conversation", .None)
+            return 0
+        }
+        self.SetPendingAction(.Some("new-conversation"))
+        return -1
+    }
+
+    fn DbusRegister(self, connection Unported_GLib_DBusConnection, objectPath String) Result<bool, values.Fault> {
+        if !unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:97", "call GLib.Application.dbus_register") return .Ok(false)
+        self.SetBusId(unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:98", "call GLib.DBusConnection.register_object on GLib.DBusConnection"))
+        self.SetCollabId(unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:99", "call GLib.DBusConnection.register_object on GLib.DBusConnection"))
+        return .Ok(true)
+    }
+
+    fn DbusUnregister(self, connection Unported_GLib_DBusConnection, objectPath String) void {
+        if self.BusId() != 0 {
+            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:104", "call GLib.DBusConnection.unregister_object on GLib.DBusConnection")
+        }
+        if self.CollabId() != 0 {
+            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:105", "call GLib.DBusConnection.unregister_object on GLib.DBusConnection")
+        }
+        self.SetCollabId(0)
+        self.SetBusId(self.CollabId())
+        unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:107", "call GLib.Application.dbus_unregister")
+    }
+
+    fn Startup(self) void {
+        unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:111", "emission of GLib.Application.startup")
+        self.SetStore(NewStore())
+        self.SetEngine(NewEngine(self.Store()))
+        self.SetAvatars(NewAvatars(self.Store()))
+        self.SetNotifier(NewNotifier())
+        self.LoadDrafts()
+        MessagesIntentsInstall(self)
+        const provider = sit.NewCssProvider()
+        provider.LoadFromString(MessagesAppCss())
+        sit.StyleContextAddProviderForDisplay(values.Must(sit.DisplayGetDefault()), provider, values.UintOfI32(unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:120", "constant Sit.STYLE_PROVIDER_PRIORITY_USER") + 1))
+        self.BuildMenu()
+        self.InstallActions()
+        const owner = self.Clone()
+        discard self.Engine().OnArrived(fn(value1 messaging.Channel, value2 messaging.Conversation, value3 messaging.Message) void capture($owner) { discard owner.OnArrived(value1, value2, value3) })
+        const owner2 = self.Clone()
+        discard self.Engine().OnConversationsChanged(fn() void capture($owner2) {
+            owner2.Notifier().Badge(owner2.Engine().UnreadTotal())
+        })
+        if !unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:125", "operator & on uint and GLib.ApplicationFlags").Same(0) {
+            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:125", "assignment to GLib.Application.inactivity_timeout")
+        }
+        self.StartEngine()
+        self.SetHub(NewHubBridge(self))
+    }
+
+    fn StartEngine(self) void {
+        if self.StartedEngine() return
+        self.SetStartedEngine(true)
+        self.Engine().AddProvider(NewTalkProvider().base)
+        self.Engine().AddProvider(NewGoogleChatProvider().base)
+        self.Engine().AddProvider(NewTeamsProvider().base)
+        self.Engine().AddProvider(NewSmsProvider().base)
+        self.Engine().AddProvider(NewNearbyPeersProvider().base)
+        self.Engine().AddProvider(NewSocketProvider().base)
+        self.Engine().AddProvider(NewGroupsProvider(self.Engine()).base)
+        self.SetPlugins(unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:140", "new Singularity.AppPluginHost (Singularity.AppPluginHost)"))
+        unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:141", "call Singularity.AppPluginHost.add_extension_type on Singularity.AppPluginHost")
+        unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:142", "signal Singularity.AppPluginHost.extension_added")
+        unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:149", "signal Singularity.AppPluginHost.extension_removed")
+        unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:155", "call Singularity.AppPluginHost.load on Singularity.AppPluginHost")
+        const accounts = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:156", "function Singularity.Accounts.Manager.get_default")
+        const owner2 = self.Clone()
+        discard accounts.OnAccountAdded(fn(valueValue sinty.Account) void capture($owner2) {
+            const owner = owner2.Clone()
+            fibers.Start(fn() void capture($owner) {
+                owner.Engine().Discover()
+            })
+        })
+        const owner4 = self.Clone()
+        discard accounts.OnAccountRemoved(fn(valueValue sinty.Account) void capture($owner4) {
+            const owner3 = owner4.Clone()
+            fibers.Start(fn() void capture($owner3) {
+                owner3.Engine().Discover()
+            })
+        })
+        const owner6 = self.Clone()
+        discard accounts.OnAccountChanged(fn(valueValue sinty.Account) void capture($owner6) {
+            const owner5 = owner6.Clone()
+            fibers.Start(fn() void capture($owner5) {
+                owner5.Engine().Discover()
+            })
+        })
+        const owner8 = self.Clone()
+        discard accounts.OnReloaded(fn() void capture($owner8) {
+            const owner7 = owner8.Clone()
+            fibers.Start(fn() void capture($owner7) {
+                owner7.Engine().Discover()
+            })
+        })
+        if collab.ClientInstalled() {
+            fibers.Start(fn() void {
+                collab.ClientGetDefault().RefreshPeople()
+            })
+        }
+        const owner10 = self.Clone()
+        fibers.Start(fn() void capture(accounts, $owner10) {
+            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:162", "Load wants done fn() void")
+            const owner9 = owner10.Clone()
+            fibers.Start(fn() void capture($owner9) {
+                owner9.Engine().Discover()
+            })
+        })
+    }
+
+    fn BuildMenu(self) void {
+        const menu = sit.NewMenu()
+        const file = sit.NewMenu()
+        const f1 = sit.NewMenu()
+        f1.Append(.Some(i18n.TrIn("singularity-messages", "New Conversation")), .Some("win.new-conversation"))
+        f1.Append(.Some(i18n.TrIn("singularity-messages", "New Group")), .Some("win.new-group"))
+        f1.Append(.Some(i18n.TrIn("singularity-messages", "Send a File…")), .Some("win.attach"))
+        file.AppendSection(.None, f1)
+        const f2 = sit.NewMenu()
+        f2.Append(.Some(i18n.TrIn("singularity-messages", "Online Accounts…")), .Some("app.accounts"))
+        file.AppendSection(.None, f2)
+        const f3 = sit.NewMenu()
+        f3.Append(.Some(i18n.TrIn("singularity-messages", "Close Window")), .Some("win.close"))
+        f3.Append(.Some(i18n.TrIn("singularity-messages", "Quit")), .Some("app.quit"))
+        file.AppendSection(.None, f3)
+        menu.AppendSubmenu(.Some(i18n.TrIn("singularity-messages", "File")), file)
+        const editValue = sit.NewMenu()
+        const e1 = sit.NewMenu()
+        e1.Append(.Some(i18n.TrIn("singularity-messages", "Search")), .Some("win.find"))
+        e1.Append(.Some(i18n.TrIn("singularity-messages", "Mark All as Read")), .Some("win.mark-all-read"))
+        editValue.AppendSection(.None, e1)
+        menu.AppendSubmenu(.Some(i18n.TrIn("singularity-messages", "Edit")), editValue)
+        const viewValue = sit.NewMenu()
+        const v1 = sit.NewMenu()
+        v1.Append(.Some(i18n.TrIn("singularity-messages", "Next Conversation")), .Some("win.next-conversation"))
+        v1.Append(.Some(i18n.TrIn("singularity-messages", "Previous Conversation")), .Some("win.previous-conversation"))
+        viewValue.AppendSection(.None, v1)
+        const v2 = sit.NewMenu()
+        v2.Append(.Some(i18n.TrIn("singularity-messages", "Refresh")), .Some("win.refresh"))
+        viewValue.AppendSection(.None, v2)
+        menu.AppendSubmenu(.Some(i18n.TrIn("singularity-messages", "View")), viewValue)
+        self.base().SetMenubar(menu)
+    }
+
+    fn InstallActions(self) void {
+        const quitAction = sit.NewSimpleAction("quit", .None)
+        const owner = self.Clone()
+        const chosen = fn(parameter appcore.Variant) void capture($owner) {
+            for w in unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:205", "call GLib.List.copy on #collections.List<sit.Window>").Items() {
+                w.Close()
+            }
+            owner.base().Native.Quit()
+        }
+        discard quitAction.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen) { chosen(appcore.VariantFrom(value)) })
+        self.base().AddAction(quitAction)
+        const accountsAction = sit.NewSimpleAction("accounts", .None)
+        const owner2 = self.Clone()
+        const chosen2 = fn(parameter appcore.Variant) void capture($owner2) {
+            owner2.OpenAccounts()
+        }
+        discard accountsAction.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen2) { chosen2(appcore.VariantFrom(value)) })
+        self.base().AddAction(accountsAction)
+        const deleteCode = sit.NewSimpleAction("delete-one-time-code", .Some("s"))
+        const owner3 = self.Clone()
+        const chosen3 = fn(v appcore.Variant) void capture($owner3) {
+            owner3.DeleteCodeMessage(v.GetString())
+        }
+        discard deleteCode.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen3) { chosen3(appcore.VariantFrom(value)) })
+        self.base().AddAction(deleteCode)
+        const newConv = sit.NewSimpleAction("new-conversation", .None)
+        const owner4 = self.Clone()
+        const chosen4 = fn(parameter appcore.Variant) void capture($owner4) {
+            owner4.Window().NewConversation("")
+        }
+        discard newConv.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen4) { chosen4(appcore.VariantFrom(value)) })
+        self.base().AddAction(newConv)
+        const openConv = sit.NewSimpleAction("open-conversation", .Some("(ss)"))
+        const owner5 = self.Clone()
+        const chosen5 = fn(p appcore.Variant) void capture($owner5) {
+            var ch Option<String> = .None
+            var conv Option<String> = .None
+            ch = .Some(p.GetChildValue(0).GetString())
+            conv = .Some(p.GetChildValue(1).GetString())
+            owner5.ShowConversation(cells.OrEmpty(ch), cells.OrEmpty(conv))
+        }
+        discard openConv.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen5) { chosen5(appcore.VariantFrom(value)) })
+        self.base().AddAction(openConv)
+        const shareText = sit.NewSimpleAction("share-text", .Some("s"))
+        const owner6 = self.Clone()
+        const chosen6 = fn(p appcore.Variant) void capture($owner6) {
+            owner6.Compose("", "", p.GetString())
+        }
+        discard shareText.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen6) { chosen6(appcore.VariantFrom(value)) })
+        self.base().AddAction(shareText)
+        const shareFiles = sit.NewSimpleAction("share-files", .Some("as"))
+        const owner7 = self.Clone()
+        const chosen7 = fn(p appcore.Variant) void capture($owner7) {
+            const uris = p.GetStrv()
+            owner7.Compose("", "", cells.Join("\n", uris))
+        }
+        discard shareFiles.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen7) { chosen7(appcore.VariantFrom(value)) })
+        self.base().AddAction(shareFiles)
+        self.base().SetAccelsForAction("win.new-conversation", ["<Control>n"])
+        self.base().SetAccelsForAction("win.refresh", ["<Control>r", "F5"])
+        self.base().SetAccelsForAction("win.find", ["<Control>f", "<Control>k"])
+        self.base().SetAccelsForAction("win.next-conversation", ["<Alt>Down", "<Control>Tab"])
+        self.base().SetAccelsForAction("win.previous-conversation", ["<Alt>Up", "<Control><Shift>Tab"])
+        self.base().SetAccelsForAction("win.attach", ["<Control><Shift>a"])
+        self.base().SetAccelsForAction("win.close", ["<Control>w"])
+        self.base().SetAccelsForAction("app.quit", ["<Control>q"])
+    }
+
+    fn Window(self) MessagesWindow {
+        var w = MessagesWindowOf(self.base().Native.GetActiveWindow())
+        if w.IsNull() {
+            const found = self.base().Native.GetWindows()
+            const each = cells.NewList<sit.Window>(fn(value sit.Window) sit.Window { value })
+            for at in range(0, found.Len()) {
+                const taken = found.At(at, fn(value sit.Window) sit.Window { value }) else { break }
+                each.Add(taken)
+            }
+            for win in each.Items() {
+                w = MessagesWindowOf(.Some(win))
+                if !w.IsNull() break
+            }
+        }
+        if w.IsNull() {
+            w = NewMessagesWindow(self)
+        }
+        return w
+    }
+
+    fn BuildPlan(self, request sinty.StartupRequest) sinty.StartupPlan {
+        const plan = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:257", "NewStartupPlan wants kind StartupPlanKind")
+        plan.Version = "messages-1"
+        if request.Kind == sinty.StartupRequestKind.Service {
+            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:260", "call Singularity.Startup.Task.reaches on Singularity.Startup.Task")
+            return plan
+        }
+        if request.Kind == sinty.StartupRequestKind.Open {
+            const files = request.Files()
+            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:268", "call Singularity.Startup.Task.reaches on Singularity.Startup.Task")
+            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:273", "call Singularity.Startup.Task.reaches on Singularity.Startup.Task")
+            return plan
+        }
+        unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:279", "call Singularity.Startup.Task.reaches on Singularity.Startup.Task")
+        return plan
+    }
+
+    fn HandleRequest(self, request sinty.StartupRequest) void {
+        if request.Kind == sinty.StartupRequestKind.Open {
+            self.OpenFiles(request.Files())
+        } else {
+            self.ShowWindow()
+        }
+    }
+
+    fn ShowWindow(self) void {
+        const w = self.Window()
+        w.base().Present()
+        if cells.IsText(self.PendingAction(), "new-conversation") {
+            self.SetPendingAction(.None)
+            w.NewConversation("")
+        }
+    }
+
+    fn SaveModel(self) appcore.Variant {
+        const all = appcore.NewVariantBuilder("a{ss}")
+        const table = self.Drafts()
+        for key in table.Keys().Items() {
+            const entry = table.At(key)
+            all.AddEntry(appcore.VariantString(key), appcore.VariantString(entry))
+        }
+        const d = appcore.NewVariantDict(appcore.NoVariant())
+        d.InsertValue("drafts", all.End())
+        return d.End()
+    }
+
+    fn RestoreModel(self, model appcore.Variant) Result<bool, values.Fault> {
+        const saved = appcore.NewVariantDict(model).LookupValue("drafts", "a{ss}")
+        if saved.IsNull() return .Ok(true)
+        var key Option<String> = .None
+        var text Option<String> = .None
+        const it = appcore.NewVariantIter(saved)
+        while true {
+            const entry = it.NextValue()
+            if !entry.IsNull() {
+                key = .Some(entry.GetChildValue(0).GetString())
+                text = .Some(entry.GetChildValue(1).GetString())
+            }
+            if !(!entry.IsNull()) break
+            if !cells.SameOption(self.Drafts().Get(cells.OrEmpty(key)), text) {
+                self.DraftsPut(cells.OrEmpty(key), cells.OrEmpty(text))
+            }
+        }
+        .Ok(true)
+    }
+
+    fn WindowKind(self, window sit.Window) String {
+        return "messages" if !MessagesWindowOf(.Some(window)).IsNull() else ""
+    }
+
+    fn SaveWindow(self, window sit.Window) appcore.Variant {
+        return MessagesWindowOf(.Some(window)).SaveMigration()
+    }
+
+    fn Files(self) cells.List<String> {
+        var all = cells.Texts()
+        const found = self.base().Native.GetWindows()
+        const each = cells.NewList<sit.Window>(fn(value sit.Window) sit.Window { value })
+        for at in range(0, found.Len()) {
+            const taken = found.At(at, fn(value sit.Window) sit.Window { value }) else { break }
+            each.Add(taken)
+        }
+        for w in each.Items() {
+            const mw = MessagesWindowOf(.Some(w))
+            if mw.IsNull() continue
+            for f in mw.MigrationFiles().Items() {
+                all.Add(strings.Copy(f))
+            }
+        }
+        return all.Copy()
+    }
+
+    fn RebuildWindow(self, kind String, data appcore.Variant) Result<Option<sit.Window>, values.Fault> {
+        if kind != "messages" return .Ok(.None)
+        var stale = cells.Handles<MessagesWindow>()
+        const found = self.base().Native.GetWindows()
+        const each = cells.NewList<sit.Window>(fn(value sit.Window) sit.Window { value })
+        for at in range(0, found.Len()) {
+            const taken = found.At(at, fn(value sit.Window) sit.Window { value }) else { break }
+            each.Add(taken)
+        }
+        for existing in each.Items() {
+            const mw = MessagesWindowOf(.Some(existing))
+            if !mw.IsNull() {
+                stale.Add(mw.Clone())
+            }
+        }
+        for mw in stale.Items() {
+            mw.SaveDraft()
+            mw.base().Destroy()
+        }
+        const fresh = NewMessagesWindow(self)
+        fresh.RestoreMigration(data)
+        return .Ok(.Some(fresh.base().Window))
+    }
+
+    fn OpenFiles(self, files cells.List<platform.File>) void {
+        const w = self.Window()
+        w.base().Present()
+        for f in files.Items() {
+            const uri = f.GetUri()
+            if strings.StartsWith(uri, "sinty-messages:") {
+                const parts = cells.Split(cells.Substring(uri, 15, -1), "/", 2)
+                if parts.Size() == 2 {
+                    self.ShowConversation(cells.Or(platform.UriUnescape(parts.At(0), ""), parts.At(0)), cells.Or(platform.UriUnescape(parts.At(1), ""), parts.At(1)))
+                }
+            }
+        }
+    }
+
+    fn ShowConversation(self, channel String, conversation String) void {
+        const w = self.Window()
+        w.base().Present()
+        if !self.Engine().Channel(channel).IsNull() {
+            w.OpenById(channel, conversation)
+            return
+        }
+        const id = values.NewVar<u64>(0, fn(value u64) u64 { value })
+        const owner = self.Clone()
+        const channel2 = strings.Copy(channel)
+        const id2 = id.Clone()
+        const w2 = w.Clone()
+        const conversation2 = strings.Copy(conversation)
+        id.Set(self.Engine().OnChannelsChanged(fn() void capture($owner, $channel2, $id2, $w2, $conversation2) {
+            if owner.Engine().Channel(channel2).IsNull() return
+            owner.Engine().DisconnectHandler(id2.Get())
+            w2.OpenById(channel2, conversation2)
+        }))
+    }
+
+    fn Compose(self, person String, address String, text String) void {
+        const w = self.Window()
+        w.base().Present()
+        const target = strings.Copy(address) if address != "" else strings.Copy(person)
+        if target != "" {
+            for e in self.Engine().Entries(.None, "").Items() {
+                const c = e.Conversation()
+                if c.Kind() != messaging.ConversationKind.Direct continue
+                if address != "" && values.Down(c.Peer()) == values.Down(address) || person != "" && values.Down(c.Title()) == values.Down(person) {
+                    w.OpenEntry(e.Channel(), c.IdValue())
+                    if text != "" {
+                        w.Prefill(text)
+                    }
+                    return
+                }
+            }
+        }
+        w.NewConversation(target)
+        if text != "" {
+            self.DraftsPut("compose", text)
+        }
+    }
+
+    fn ReceiveNearby(self, person String, payload String, from String) void {
+        self.base().Hold()
+        const owner = self.Clone()
+        const person2 = strings.Copy(person)
+        const from2 = strings.Copy(from)
+        const payload2 = strings.Copy(payload)
+        fibers.Start(fn() void capture($owner, $person2, $from2, $payload2) {
+            owner.Engine().Discover()
+            const ch = NearbyPeersProviderInstance()
+            if !ch.IsNull() {
+                ch.Receive(person2, from2, payload2)
+            }
+            owner.base().Release()
+        })
+    }
+
+    fn RememberMessage(self, channel String, conversation String, m messaging.Message) String {
+        const items = cells.NewList<Option<String>>(fn(value Option<String>) Option<String> { cells.CopyOption(value) }, cells.SameOption)
+        items.Add(.Some(strings.Copy(channel)))
+        items.Add(.Some(strings.Copy(conversation)))
+        items.Add(.Some(m.IdValue()))
+        const id = cells.Join(cells.CharText(31), items)
+        discard self.RecentOrder().Remove(id)
+        self.RecentOrder().Add(strings.Copy(id))
+        self.RecentMessages().Set(strings.Copy(id), m.Clone())
+        while self.RecentOrder().Size() > 32 {
+            discard self.RecentMessages().Unset(self.RecentOrder().RemoveAt(0))
+        }
+        return id
+    }
+
+    fn DeleteCodeMessage(self, id String) void {
+        const parts = cells.Split(id, cells.CharText(31), 0)
+        const m = values.ValueOr<messaging.Message>(self.RecentMessages().Get(id), messaging.NoMessage())
+        if parts.Size() != 3 || m.IsNull() return
+        const ch = self.Engine().Channel(parts.At(0))
+        if ch.IsNull() return
+        discard self.RecentMessages().Unset(id)
+        discard self.RecentOrder().Remove(id)
+        self.base().Hold()
+        const owner = self.Clone()
+        const ch2 = ch.Clone()
+        const parts2 = parts.Clone()
+        const m2 = m.Clone()
+        fibers.Start(fn() void capture($owner, $ch2, $parts2, $m2) {
+            owner.Engine().Remove(ch2, parts2.At(1), m2)
+            owner.base().Release()
+        })
+    }
+
+    fn OnArrived(self, ch messaging.Channel, c messaging.Conversation, m messaging.Message) void {
+        if c.Muted() || c.MentionsOnly() && !c.Mentioned() return
+        const key = EngineKeyOf(ch.IdValue(), c.IdValue())
+        const summary = c.Title() if c.Kind() == messaging.ConversationKind.Direct || m.AuthorName() == "" else m.AuthorName() + " · " + c.Title()
+        const body = m.Preview()
+        if body == "" return
+        const chId = ch.IdValue()
+        const conv = c.IdValue()
+        const messageId = self.RememberMessage(chId, conv, m)
+        const owner6 = self.Clone()
+        const key5 = strings.Copy(key)
+        const summary2 = strings.Copy(summary)
+        const body2 = strings.Copy(body)
+        const ch2 = ch.Clone()
+        const c2 = c.Clone()
+        const messageId2 = strings.Copy(messageId)
+        const chId4 = strings.Copy(chId)
+        const conv7 = strings.Copy(conv)
+        fibers.Start(fn() void capture($owner6, $key5, $summary2, $body2, $ch2, $c2, $messageId2, $chId4, $conv7) {
+            const owner2 = owner6.Clone()
+            const chId2 = strings.Copy(chId4)
+            const conv3 = strings.Copy(conv7)
+            const key2 = strings.Copy(key5)
+            const owner5 = owner6.Clone()
+            const chId3 = strings.Copy(chId4)
+            const conv6 = strings.Copy(conv7)
+            const key4 = strings.Copy(key5)
+            owner6.Notifier().Show(key5, summary2, body2, owner6.Avatars().Lookup(ch2, c2), messageId2, NewNotificationActivated(fn(actionValue String) void capture($owner2, $chId2, $conv3, $key2) {
+                if actionValue == "read" {
+                    const channel = owner2.Engine().Channel(chId2)
+                    if !channel.IsNull() {
+                        const owner = owner2.Clone()
+                        const channel2 = channel.Clone()
+                        const conv2 = strings.Copy(conv3)
+                        fibers.Start(fn() void capture($owner, $channel2, $conv2) {
+                            owner.Engine().MarkRead(channel2, conv2, false)
+                        })
+                    }
+                    owner2.Notifier().Withdraw(key2)
+                    return
+                }
+                owner2.ShowConversation(chId2, conv3)
+            }), NewNotificationReplied(fn(text String) void capture($owner5, $chId3, $conv6, $key4) {
+                const channel = owner5.Engine().Channel(chId3)
+                if channel.IsNull() || cells.Strip(text) == "" return
+                owner5.base().Hold()
+                const owner4 = owner5.Clone()
+                const channel3 = channel.Clone()
+                const conv5 = strings.Copy(conv6)
+                const text2 = strings.Copy(text)
+                const key3 = strings.Copy(key4)
+                fibers.Start(fn() void capture($owner4, $channel3, $conv5, $text2, $key3) {
+                    owner4.Engine().Send(channel3, conv5, cells.Strip(text2), .None)
+                    const owner3 = owner4.Clone()
+                    const channel2 = channel3.Clone()
+                    const conv4 = strings.Copy(conv5)
+                    fibers.Start(fn() void capture($owner3, $channel2, $conv4) {
+                        owner3.Engine().MarkRead(channel2, conv4, false)
+                    })
+                    owner4.Notifier().Withdraw(key3)
+                    owner4.base().Release()
+                })
+            }))
+        })
+    }
+
+    fn OpenAccounts(self) void {
+        var failure Option<values.Fault> = .None
+        while true {
+            const shell = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:469", "function GLib.Bus.get_proxy_sync")
+            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:470", "call Singularity.Shell.ShellService.open_settings on Singularity.Shell.ShellService?")
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Warn("messages: cannot open Settings: " + e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn PinsPath(self) String {
+        return values.JoinPath([self.Store().Root(), "pins.json"])
+    }
+
+    fn IsPinned(self, key String) bool {
+        if !self.PinsLoaded() {
+            self.SetPinsLoaded(true)
+            var failure Option<values.Fault> = .None
+            while true {
+                const parser = jsondoc.NewParser()
+                const got = parser.LoadFromFile(self.PinsPath()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                for n in parser.GetRoot().GetArray().GetElements().Items() {
+                    discard self.Pins().Add(cells.OrEmpty(n.GetString()))
+                }
+                break
+            }
+        }
+        return self.Pins().Has(key)
+    }
+
+    fn SetPinned(self, key String, pinned bool) void {
+        discard self.IsPinned(key)
+        if pinned {
+            discard self.Pins().Add(strings.Copy(key))
+        } else {
+            discard self.Pins().Remove(key)
+        }
+        const arr = jsondoc.NewArray()
+        for k in self.Pins().Keys().Items() {
+            arr.AddStringElement(k)
+        }
+        const node = jsondoc.NewNode(jsondoc.NodeType.Array)
+        node.SetArray(arr)
+        const gen = jsondoc.NewGenerator()
+        gen.SetRoot(node)
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = gen.ToFile(self.PinsPath()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            break
+        }
+    }
+
+    fn DraftsPath(self) String {
+        return values.JoinPath([self.Store().Root(), "drafts.json"])
+    }
+
+    fn LoadDrafts(self) void {
+        var text Option<String> = .None
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = values.ReadFile(self.DraftsPath()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            text = .Some(got.Text())
+            if !true return
+            const parser = jsondoc.NewParser()
+            const got2 = parser.LoadFromData(cells.OrEmpty(text)) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const o = parser.GetRoot().GetObject()
+            for k in o.GetMembers().Items() {
+                self.Drafts().Set(strings.Copy(k), o.GetStringMember(k))
+            }
+            break
+        }
+    }
+
+    fn DraftsTake(self, key String) String {
+        var d = self.Drafts().Get(key)
+        if d.IsNone() && self.Drafts().Has("compose") {
+            d = self.Drafts().Get("compose")
+            discard self.Drafts().Unset("compose")
+        }
+        return cells.Or(d, "")
+    }
+
+    fn DraftsPut(self, key String, text String) void {
+        if cells.Strip(text) == "" {
+            discard self.Drafts().Unset(key)
+        } else {
+            self.Drafts().Set(strings.Copy(key), strings.Copy(text))
+        }
+        const o = jsondoc.NewObject()
+        const table = self.Drafts()
+        for key2 in table.Keys().Items() {
+            const entry = table.At(key2)
+            o.SetStringMember(key2, entry)
+        }
+        StoreWriteJson(self.DraftsPath(), o)
+    }
+
+    fn Shutdown(self) void {
+        const found = self.base().Native.GetWindows()
+        const each = cells.NewList<sit.Window>(fn(value sit.Window) sit.Window { value })
+        for at in range(0, found.Len()) {
+            const taken = found.At(at, fn(value sit.Window) sit.Window { value }) else { break }
+            each.Add(taken)
+        }
+        for w in each.Items() {
+            const mw = MessagesWindowOf(.Some(w))
+            if !mw.IsNull() {
+                mw.SaveDraft()
+            }
+        }
+        self.Engine().Shutdown()
+        unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:551", "emission of GLib.Application.shutdown")
+    }
+}
+
+fn NoMessagesApp() MessagesApp { MessagesApp { native = .None cell = cells.NullCell<messagesAppData>() } }
+
+fn messagesAppFields() messagesAppData {
+
+    messagesAppData {
+        store = NoStore()
+        engine = NoEngine()
+        hub = NoHubBridge()
+        avatars = NoAvatars()
+        notifier = NoNotifier()
+        plugins = .None
+        drafts = cells.TextTable()
+        pluginProviders = cells.TextMap<messaging.Provider>(fn(value messaging.Provider) messaging.Provider { value.Clone() })
+        busId = 0
+        collabId = 0
+        startedEngine = false
+        pendingAction = .None
+        recentMessages = cells.TextMap<messaging.Message>(fn(value messaging.Message) messaging.Message { value.Clone() })
+        recentOrder = cells.Texts()
+        pins = cells.TextSet()
+        pinsLoaded = false
+    }
+}
+
+fn freshMessagesApp() MessagesApp {
+    const base = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_src_app.vala", "base widget Singularity.Application")
+    MessagesApp { native = .Some(base) cell = cells.NewCell(messagesAppFields()) }
+}
+
+fn NewMessagesApp() MessagesApp {
+    const made = freshMessagesApp()
+    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:75", "property application_id")
+    made.base().Native.SetFlags(unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:75", "enum value GLib.ApplicationFlags.HANDLES_OPEN"))
+    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:76", "call GLib.Application.add_main_option")
+    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:77", "call Singularity.SearchProviderService.export on Singularity.SearchProviderService")
+    made
+}
+
+fn MessagesAppCss() String { "\n.messages-list row.messages-conversation-row { border-radius: 10px; margin: 1px 6px; }\n.messages-list row.messages-conversation-row.unread .messages-row-title { font-weight: 700; }\n.messages-list row.messages-conversation-row:selected { background: alpha(@accent_bg_color, 0.18); color: inherit; }\n.messages-list { background: transparent; }\n.messages-service-badge { background: @window_bg_color; border-radius: 999px; padding: 2px; -sit-icon-size: 12px; }\n.messages-unread, .messages-nav-count { background: @accent_bg_color; color: @accent_fg_color; border-radius: 999px; padding: 0 6px; min-width: 10px; font-size: 0.8em; font-weight: 700; }\n.messages-nav-count { margin-left: 6px; }\n.messages-unread.quiet { background: alpha(currentColor, 0.18); color: inherit; }\n.messages-chat-head { padding: 8px 14px; border-bottom: 1px solid alpha(currentColor, 0.08); }\n.messages-thread { background: transparent; padding-bottom: 8px; }\n.messages-thread row, .messages-thread row:hover { background: transparent; }\n.messages-day { font-size: 0.82em; font-weight: 600; opacity: 0.6; }\n.messages-system { font-size: 0.85em; opacity: 0.6; }\n.messages-author { font-size: 0.82em; font-weight: 600; opacity: 0.75; }\n.messages-bubble { padding: 7px 11px 5px 11px; border-radius: 16px; }\n.messages-bubble.incoming { background: alpha(currentColor, 0.08); border-bottom-left-radius: 5px; }\n.messages-bubble.outgoing { background: @accent_bg_color; color: @accent_fg_color; border-bottom-right-radius: 5px; }\n.messages-bubble.deleted { opacity: 0.6; font-style: italic; }\n.messages-meta { font-size: 0.75em; opacity: 0.7; }\n.messages-quote { border-left: 3px solid alpha(currentColor, 0.5); padding-left: 6px; font-size: 0.88em; opacity: 0.85; }\n.messages-attachment { padding: 6px 8px; border-radius: 10px; background: alpha(currentColor, 0.06); }\n.messages-attachment-image { padding: 0; border-radius: 12px; background: alpha(currentColor, 0.06); box-shadow: none; }\n.messages-reaction { padding: 0 8px; min-height: 22px; border-radius: 999px; font-size: 0.85em; }\n.messages-reaction:checked { background: alpha(@accent_bg_color, 0.25); color: inherit; }\n.messages-retry { font-size: 0.85em; color: @error_color; padding: 0 6px; min-height: 20px; }\n.messages-composer { border-top: 1px solid alpha(currentColor, 0.08); padding: 8px 12px 10px 12px; }\n.messages-composer-tray { padding: 2px 4px 8px 4px; }\n.messages-composer-chip { border-radius: 10px; background: alpha(currentColor, 0.06); }\n.messages-composer-chip picture { border-radius: 10px; }\n.messages-composer-remove { margin: 4px; min-width: 22px; min-height: 22px; padding: 0; background: rgba(0, 0, 0, 0.6); color: white; box-shadow: none; }\n.messages-composer-remove:hover { background: rgba(0, 0, 0, 0.8); }\n.messages-composer-remove image { color: white; }\n.messages-composer-context { padding: 2px 4px 8px 4px; font-size: 0.9em; }\n.messages-entry { background: alpha(currentColor, 0.06); border-radius: 18px; padding-right: 4px; }\n.messages-entry-view, .messages-entry-view text { background: transparent; }\n.messages-entry scrolledwindow, .messages-entry scrolledwindow:focus-within, .messages-entry textview, .messages-entry textview:focus, .messages-entry textview:focus-visible, .messages-entry textview > text, .messages-entry textview > text:focus, .messages-entry textview > text:focus-visible { outline: none; outline-width: 0; box-shadow: none; border: none; }\n.messages-entry:focus-within { box-shadow: inset 0 0 0 2px alpha(@accent_bg_color, 0.55); }\n" }
+
+fn Main(args cells.List<String>) i32 {
+    values.UseLocale()
+    var localeDir = "/usr/share/locale"
+    var failure Option<values.Fault> = .None
+    while true {
+        const exe = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:599", "function GLib.FileUtils.read_link")
+        localeDir = values.JoinPath([values.DirectoryName(values.DirectoryName(exe)), "share", "locale"])
+        break
+    }
+    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:603", "function GLib.Intl.bindtextdomain")
+    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:604", "function GLib.Intl.bind_textdomain_codeset")
+    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_app:605", "function GLib.Intl.textdomain")
+    return NewMessagesApp().base().Native.Run(args.Clone())
+}

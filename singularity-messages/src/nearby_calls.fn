@@ -1,0 +1,50 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.collections as col
+import sinty.fibers
+import sinty.services
+import sinty.values
+import std.text as strings
+
+/// Reads the state of the nearby service again and waits for it.
+fn refreshNearby() void {
+    discard fibers.Await<bool>(fn(given fibers.Answer<bool>) void {
+        const waiting = given.Clone()
+        services.NearbyClientDefault().RefreshThen(fn() void capture($waiting) { waiting.Give(true) })
+    })
+}
+
+/// Calls a method of the nearby service whose failure only goes to the log.
+fn nearbySimple(method String, parameters sinty.Variant) void {
+    discard fibers.Await<bool>(fn(given fibers.Answer<bool>) void capture(method, parameters) {
+        const waiting = given.Clone()
+        services.NearbyClientDefault().Simple(method, parameters, fn() void capture($waiting) { waiting.Give(true) })
+    })
+}
+
+/// Returns the dictionaries a method of the nearby service lists.
+fn nearbyList(method String, parameters sinty.Variant) cells.List<sinty.Variant> {
+    const found = fibers.Await<cells.List<sinty.Variant>>(fn(given fibers.Answer<cells.List<sinty.Variant>>) void capture(method, parameters) {
+        const waiting = given.Clone()
+        services.NearbyClientDefault().List(method, parameters, fn(items col.Vec<sinty.Variant>) void capture($waiting) {
+            const list = cells.NewList<sinty.Variant>(fn(value sinty.Variant) sinty.Variant { value.Copy() })
+            items.Each(fn(_index i32, item sinty.Variant) void capture(list) { list.Add(item.Copy()) })
+            waiting.Give(list)
+        })
+    })
+    found
+}
+
+/// Calls a method of the nearby service.
+fn nearbyCall(method String, parameters sinty.Variant) Result<bool, values.Fault> {
+    const problem = fibers.Await<String>(fn(given fibers.Answer<String>) void capture(method, parameters) {
+        const waiting = given.Clone()
+        services.NearbyClientDefault().Call(method, parameters, "", fn(reply Option<sinty.Variant>, failure String) void capture($waiting) {
+            waiting.Give(if reply.IsSome() { "" } else { if failure == "" { "Error" } else { strings.Copy(failure) } })
+        })
+    })
+    if problem != "" { return .Err(values.NewFault("GLib.IOError.DBUS_ERROR", problem)) }
+    .Ok(true)
+}

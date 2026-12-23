@@ -1,0 +1,187 @@
+package main
+
+import sinty.cells
+import sinty.jsondoc
+import sinty.messaging
+import sinty.numeric
+import sinty.platform
+import sinty.values
+import sit.gio
+import std.text as strings
+
+struct storeData {
+    root String
+}
+
+struct Store implements cells.Handle<Store> {
+    cell cells.Cell<storeData>
+
+    fn Clone(self) Store { Store { cell = self.cell.Clone() } }
+
+    fn Same(self, other Store) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Root(self) String { cells.Read(self.cell, fn(data storeData) String { strings.Copy(data.root) }) }
+
+    fn SetRoot(self, value String) void { self.cell.Edit(fn(&data storeData) void capture(value) { data.root = strings.Copy(value) }) }
+
+    fn ChannelDir(self, channel String) String {
+        return values.JoinPath([self.Root(), StoreSafe(channel)])
+    }
+
+    fn LoadConversations(self, channel String) cells.List<messaging.Conversation> {
+        const list = cells.Handles<messaging.Conversation>()
+        const o = StoreReadJson(values.JoinPath([self.ChannelDir(channel), "conversations.json"]))
+        if o.IsNull() return list
+        for n in RestArr(o, "conversations").GetElements().Items() {
+            list.Add(messaging.ConversationFromJson(n.GetObject()))
+        }
+        return list
+    }
+
+    fn SaveConversations(self, channel String, list cells.List<messaging.Conversation>) void {
+        const arr = jsondoc.NewArray()
+        for c in list.Items() {
+            arr.AddObjectElement(c.ToJson())
+        }
+        const o = jsondoc.NewObject()
+        o.SetStringMember("channel", channel)
+        o.SetArrayMember("conversations", arr)
+        StoreWriteJson(values.JoinPath([self.ChannelDir(channel), "conversations.json"]), o)
+    }
+
+    fn LoadMessages(self, channel String, conversation String) cells.List<messaging.Message> {
+        const list = cells.Handles<messaging.Message>()
+        const o = StoreReadJson(values.JoinPath([self.ChannelDir(channel), StoreSafe(conversation) + ".json"]))
+        if o.IsNull() return list
+        for n in RestArr(o, "messages").GetElements().Items() {
+            list.Add(messaging.MessageFromJson(n.GetObject()))
+        }
+        return list
+    }
+
+    fn SaveMessages(self, channel String, conversation String, list cells.List<messaging.Message>) void {
+        const arr = jsondoc.NewArray()
+        const start = numeric.MaxInt(0, list.Size() - StoreKeep())
+        for i in range(start, list.Size(), 1) {
+            arr.AddObjectElement(list.At(i).ToJson())
+        }
+        const o = jsondoc.NewObject()
+        o.SetStringMember("conversation", conversation)
+        o.SetArrayMember("messages", arr)
+        StoreWriteJson(values.JoinPath([self.ChannelDir(channel), StoreSafe(conversation) + ".json"]), o)
+    }
+
+    fn CacheDir(self) String {
+        return values.JoinPath([values.UserCacheDirectory(), "singularity", "messages"])
+    }
+
+    fn ForgetChannel(self, channel String) void {
+        const dir = self.ChannelDir(channel)
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = values.OpenFolder(dir) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const d = got.Clone()
+            var name Option<String> = .None
+            while true {
+                name = d.ReadName()
+                if !(!name.IsNone()) break
+                discard values.RemoveFile(values.JoinPath([strings.Copy(dir), cells.OrEmpty(name)]))
+            }
+            discard values.RemoveFile(dir)
+            break
+        }
+        match failure {
+            Some(raised): {
+                if raised.Matches("GLib.FileError") {
+                } else {
+                }
+            }
+            None: {}
+        }
+    }
+}
+
+fn NoStore() Store { Store { cell = cells.NullCell<storeData>() } }
+
+fn storeFields() storeData {
+
+    storeData {
+        root = ""
+    }
+}
+
+fn freshStore() Store {
+
+    Store { cell = cells.NewCell(storeFields()) }
+}
+
+fn NewStore() Store {
+    const made = freshStore()
+    const dir = values.EnvironmentText("SINGULARITY_MESSAGES_DIR")
+    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_store:12", "function GLib.Object")
+    made
+}
+
+fn StoreKeep() i32 { 500 }
+
+fn StoreSafe(id String) String {
+    return cells.Substring(platform.ComputeForText(platform.ChecksumType.Sha1, id), 0, 20)
+}
+
+fn StoreWriteJson(path String, o jsondoc.Object) void {
+    const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+    node.SetObject(o)
+    const gen = jsondoc.NewGenerator()
+    gen.SetRoot(node)
+    var failure Option<values.Fault> = .None
+    while true {
+        discard values.MakeDirectories(values.DirectoryName(path))
+        const done = values.WriteFile(path, values.OctetsOfText(gen.ToData())) else fault {
+            failure = .Some(fault)
+            break
+        }
+        discard done
+        discard gio.Chmod(path, 384)
+        break
+    }
+    match failure {
+        Some(e): {
+            values.Warn("messages: " + e.Message)
+        }
+        None: {}
+    }
+}
+
+fn StoreReadJson(path String) jsondoc.Object {
+    var text Option<String> = .None
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = values.ReadFile(path) else fault {
+            failure = .Some(fault)
+            break
+        }
+        text = .Some(got.Text())
+        if !true return jsondoc.NoObject()
+        const parser = jsondoc.NewParser()
+        const got2 = parser.LoadFromData(cells.OrEmpty(text)) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const root = parser.GetRoot()
+        return root.GetObject() if !root.IsNull() && root.GetNodeType() == jsondoc.NodeType.Object else jsondoc.NoObject()
+    }
+    match failure {
+        Some(e): {
+            return jsondoc.NoObject()
+        }
+        None: {}
+    }
+    panic("not reached")
+}

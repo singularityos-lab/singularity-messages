@@ -1,0 +1,724 @@
+package main
+
+import sinty.cells
+import sinty.i18n
+import sinty.jsondoc
+import sinty.messaging
+import sinty.platform
+import sinty.streams
+import sinty.values
+import sit
+import sit.gio
+import std.text as strings
+
+struct socketChannelGroupMessage {
+    bot String
+    group String
+    text String
+}
+
+struct socketProviderData {
+    channel SocketChannel
+}
+
+struct SocketProvider implements cells.Handle<SocketProvider> {
+    base messaging.Provider
+    cell cells.Cell<socketProviderData>
+
+    fn Clone(self) SocketProvider { SocketProvider { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other SocketProvider) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Channel(self) SocketChannel { cells.Read(self.cell, fn(data socketProviderData) SocketChannel { data.channel.Clone() }) }
+
+    fn SetChannel(self, value SocketChannel) void { self.cell.Edit(fn(&data socketProviderData) void capture(value) { data.channel = value.Clone() }) }
+
+    fn IdValue(self) String {
+        return "socket"
+    }
+
+    fn Name(self) String {
+        return i18n.TrIn("singularity-messages", "Local Integrations")
+    }
+
+    fn IconName(self) String {
+        return "network-wired-symbolic"
+    }
+
+    fn Discover(self) Result<cells.List<messaging.Channel>, values.Fault> {
+        const list = cells.Handles<messaging.Channel>()
+        if self.Channel().IsNull() {
+            self.SetChannel(NewSocketChannel())
+            SetSocketProviderInstance(self.Channel())
+        }
+        list.Add(self.Channel().base.Clone())
+        return .Ok(list)
+    }
+}
+
+fn NoSocketProvider() SocketProvider { SocketProvider { base = messaging.NoProvider() cell = cells.NullCell<socketProviderData>() } }
+
+fn socketProviderFields() socketProviderData {
+
+    socketProviderData {
+        channel = NoSocketChannel()
+    }
+}
+
+fn freshSocketProvider() SocketProvider {
+    const cell0 = cells.NewCell(socketProviderFields())
+    SocketProvider { base = messaging.FreshProvider() cell = cell0 }
+}
+
+/// Gives the provider its name and the way it finds channels.
+fn implementSocketProvider(provider SocketProvider) void {
+    const weak = provider.base.Weak()
+    const cell = provider.cell.Clone()
+    provider.base.Implement(provider.IdValue(), provider.Name(), provider.IconName(), fn() Result<cells.List<messaging.Channel>, values.Fault> capture($weak, $cell) {
+        SocketProvider { base = weak.Get() cell = cell.Clone() }.Discover()
+    })
+}
+
+fn NewSocketProvider() SocketProvider {
+    const made = freshSocketProvider()
+    implementSocketProvider(made)
+    made
+}
+
+@threadlocal
+var socketProviderInstanceKept SocketChannel = NoSocketChannel()
+
+fn SocketProviderInstance() SocketChannel { socketProviderInstanceKept.With(fn(value SocketChannel) SocketChannel { value.Clone() }) }
+
+fn SetSocketProviderInstance(fresh SocketChannel) void {
+    socketProviderInstanceKept.Edit(fn(&value SocketChannel) void capture(fresh) { value = fresh.Clone() })
+}
+
+struct integrationClientData {
+    connection streams.IOStream
+    input streams.InputStream
+    output streams.OutputStream
+    cancel streams.Cancellable
+    bot String
+}
+
+struct IntegrationClient implements cells.Handle<IntegrationClient> {
+    cell cells.Cell<integrationClientData>
+
+    fn Clone(self) IntegrationClient { IntegrationClient { cell = self.cell.Clone() } }
+
+    fn Same(self, other IntegrationClient) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Connection(self) streams.IOStream { cells.Read(self.cell, fn(data integrationClientData) streams.IOStream { data.connection.Clone() }) }
+
+    fn SetConnection(self, value streams.IOStream) void { self.cell.Edit(fn(&data integrationClientData) void capture(value) { data.connection = value.Clone() }) }
+
+    fn Input(self) streams.InputStream { cells.Read(self.cell, fn(data integrationClientData) streams.InputStream { data.input.Clone() }) }
+
+    fn SetInput(self, value streams.InputStream) void { self.cell.Edit(fn(&data integrationClientData) void capture(value) { data.input = value.Clone() }) }
+
+    fn Output(self) streams.OutputStream { cells.Read(self.cell, fn(data integrationClientData) streams.OutputStream { data.output.Clone() }) }
+
+    fn SetOutput(self, value streams.OutputStream) void { self.cell.Edit(fn(&data integrationClientData) void capture(value) { data.output = value.Clone() }) }
+
+    fn Cancel(self) streams.Cancellable { cells.Read(self.cell, fn(data integrationClientData) streams.Cancellable { data.cancel.Clone() }) }
+
+    fn SetCancel(self, value streams.Cancellable) void { self.cell.Edit(fn(&data integrationClientData) void capture(value) { data.cancel = value.Clone() }) }
+
+    fn Bot(self) String { cells.Read(self.cell, fn(data integrationClientData) String { strings.Copy(data.bot) }) }
+
+    fn SetBot(self, value String) void { self.cell.Edit(fn(&data integrationClientData) void capture(value) { data.bot = strings.Copy(value) }) }
+
+    fn Write(self, o jsondoc.Object) void {
+        const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+        node.SetObject(o)
+        const line = jsondoc.ToString(node, false) + "\n"
+        var failure Option<values.Fault> = .None
+        while true {
+            var count i64 = 0
+            const got = self.Output().WriteAll(values.OctetsOfText(line), &count, streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const got2 = self.Output().Flush(streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                self.Cancel().Cancel()
+            }
+            None: {}
+        }
+    }
+}
+
+fn NoIntegrationClient() IntegrationClient { IntegrationClient { cell = cells.NullCell<integrationClientData>() } }
+
+fn integrationClientFields() integrationClientData {
+
+    integrationClientData {
+        connection = streams.NoIOStream()
+        input = streams.NoInputStream()
+        output = streams.NoOutputStream()
+        cancel = streams.NewCancellable()
+        bot = ""
+    }
+}
+
+fn freshIntegrationClient() IntegrationClient {
+
+    IntegrationClient { cell = cells.NewCell(integrationClientFields()) }
+}
+
+fn NewIntegrationClient(connection streams.IOStream) IntegrationClient {
+    const made = freshIntegrationClient()
+    made.SetConnection(connection.Clone())
+    made.SetInput(connection.Input().Clone())
+    made.SetOutput(connection.Output())
+    made
+}
+
+struct socketChannelData {
+    path String
+    socketPath String
+    convs cells.Map<String, messaging.Conversation>
+    logs cells.Map<String, cells.List<messaging.Message>>
+    online cells.Map<String, IntegrationClient>
+    queued cells.Map<String, cells.List<jsondoc.Object>>
+    serviceValue streams.SocketListener
+    saveId u32
+    groupMessageEvent cells.Signal<socketChannelGroupMessage>
+}
+
+struct SocketChannel implements cells.Handle<SocketChannel> {
+    base messaging.Channel
+    cell cells.Cell<socketChannelData>
+
+    fn Clone(self) SocketChannel { SocketChannel { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other SocketChannel) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Path(self) String { cells.Read(self.cell, fn(data socketChannelData) String { strings.Copy(data.path) }) }
+
+    fn SetPath(self, value String) void { self.cell.Edit(fn(&data socketChannelData) void capture(value) { data.path = strings.Copy(value) }) }
+
+    fn SocketPath(self) String { cells.Read(self.cell, fn(data socketChannelData) String { strings.Copy(data.socketPath) }) }
+
+    fn SetSocketPath(self, value String) void { self.cell.Edit(fn(&data socketChannelData) void capture(value) { data.socketPath = strings.Copy(value) }) }
+
+    fn Convs(self) cells.Map<String, messaging.Conversation> { cells.Read(self.cell, fn(data socketChannelData) cells.Map<String, messaging.Conversation> { data.convs.Clone() }) }
+
+    fn SetConvs(self, value cells.Map<String, messaging.Conversation>) void { self.cell.Edit(fn(&data socketChannelData) void capture(value) { data.convs = value.Clone() }) }
+
+    fn Logs(self) cells.Map<String, cells.List<messaging.Message>> { cells.Read(self.cell, fn(data socketChannelData) cells.Map<String, cells.List<messaging.Message>> { data.logs.Clone() }) }
+
+    fn SetLogs(self, value cells.Map<String, cells.List<messaging.Message>>) void { self.cell.Edit(fn(&data socketChannelData) void capture(value) { data.logs = value.Clone() }) }
+
+    fn Online(self) cells.Map<String, IntegrationClient> { cells.Read(self.cell, fn(data socketChannelData) cells.Map<String, IntegrationClient> { data.online.Clone() }) }
+
+    fn SetOnline(self, value cells.Map<String, IntegrationClient>) void { self.cell.Edit(fn(&data socketChannelData) void capture(value) { data.online = value.Clone() }) }
+
+    fn Queued(self) cells.Map<String, cells.List<jsondoc.Object>> { cells.Read(self.cell, fn(data socketChannelData) cells.Map<String, cells.List<jsondoc.Object>> { data.queued.Clone() }) }
+
+    fn SetQueued(self, value cells.Map<String, cells.List<jsondoc.Object>>) void { self.cell.Edit(fn(&data socketChannelData) void capture(value) { data.queued = value.Clone() }) }
+
+    fn Service(self) streams.SocketListener { cells.Read(self.cell, fn(data socketChannelData) streams.SocketListener { data.serviceValue.Clone() }) }
+
+    fn SetService(self, value streams.SocketListener) void { self.cell.Edit(fn(&data socketChannelData) void capture(value) { data.serviceValue = value.Clone() }) }
+
+    fn SaveId(self) u32 { cells.Read(self.cell, fn(data socketChannelData) u32 { data.saveId }) }
+
+    fn SetSaveId(self, value u32) void { self.cell.Edit(fn(&data socketChannelData) void capture(value) { data.saveId = value }) }
+
+    fn OnGroupMessage(self, $handler fn(String, String, String) void) u64 { cells.Read(self.cell, fn(data socketChannelData) cells.Signal<socketChannelGroupMessage> { data.groupMessageEvent.Clone() }).Connect(fn(value socketChannelGroupMessage) void capture($handler) { handler(value.bot, value.group, value.text) }) }
+
+    fn EmitGroupMessage(self, bot String, group String, text String) void { cells.Read(self.cell, fn(data socketChannelData) cells.Signal<socketChannelGroupMessage> { data.groupMessageEvent.Clone() }).Emit(socketChannelGroupMessage { bot = strings.Copy(bot) group = strings.Copy(group) text = strings.Copy(text) }) }
+
+    fn ForgetGroupMessage(self, id u64) void { cells.Read(self.cell, fn(data socketChannelData) cells.Signal<socketChannelGroupMessage> { data.groupMessageEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data socketChannelData) cells.Signal<socketChannelGroupMessage> { data.groupMessageEvent.Clone() }).Disconnect(id)
+        self.base.DisconnectHandler(id)
+    }
+
+    fn Listen(self) void {
+        discard values.MakeDirectories(values.DirectoryName(self.SocketPath()))
+        discard values.RemoveFile(self.SocketPath())
+        const listener = streams.ListenOnPath(self.SocketPath()) else problem {
+            values.Warn("Messages socket " + self.SocketPath() + ": " + problem.Message)
+            self.SetService(streams.NoSocketListener())
+            return
+        }
+        self.SetService(listener)
+        discard gio.Chmod(self.SocketPath(), 384)
+        const owner = self.Clone()
+        listener.Serve(fn(connection streams.IOStream) void capture($owner) { owner.Serve(NewIntegrationClient(connection)) })
+    }
+
+    fn Serve(self, client IntegrationClient) void {
+        while !client.Cancel().IsCancelled() {
+            var line Option<String> = .None
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = client.Input().ReadLine(client.Cancel()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                line = cells.CopyOption(got)
+                break
+            }
+            match failure {
+                Some(e): {
+                    break
+                }
+                None: {}
+            }
+            if line.IsNone() break
+            if cells.Strip(cells.OrEmpty(line)) == "" continue
+            self.Handle(client, cells.OrEmpty(line))
+        }
+        if client.Bot() != "" && values.ValueOr<IntegrationClient>(self.Online().Get(client.Bot()), NoIntegrationClient()).Same(client) {
+            discard self.Online().Unset(client.Bot())
+        }
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = client.Connection().Close(streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            break
+        }
+    }
+
+    fn ReplyError(self, client IntegrationClient, text String) void {
+        const o = jsondoc.NewObject()
+        o.SetStringMember("type", "error")
+        o.SetStringMember("message", text)
+        client.Write(o)
+    }
+
+    fn Handle(self, client IntegrationClient, line String) void {
+        var o = jsondoc.NoObject()
+        var failure Option<values.Fault> = .None
+        while true {
+            const parser = jsondoc.NewParser()
+            const got = parser.LoadFromData(line) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const root = parser.GetRoot()
+            if root.IsNull() || root.GetNodeType() != jsondoc.NodeType.Object {
+                self.ReplyError(client, "expected a JSON object")
+                return
+            }
+            o = root.GetObject()
+            break
+        }
+        match failure {
+            Some(e): {
+                self.ReplyError(client, "invalid JSON")
+                return
+            }
+            None: {}
+        }
+        const typeValue = RestStr(o, "type", "")
+        if typeValue == "hello" {
+            self.Hello(client, o)
+            return
+        }
+        if client.Bot() == "" {
+            self.ReplyError(client, "send hello first")
+            return
+        }
+        if typeValue == "message" {
+            self.Post(client, o)
+        }
+        if typeValue == "ping" {
+            const pong = jsondoc.NewObject()
+            pong.SetStringMember("type", "pong")
+            client.Write(pong)
+        }
+        if typeValue != "message" && typeValue != "ping" {
+            self.ReplyError(client, "unknown type")
+        }
+    }
+
+    fn Hello(self, client IntegrationClient, o jsondoc.Object) void {
+        const bot = RestStr(o, "id", "")
+        if !SocketChannelValidId(bot) {
+            self.ReplyError(client, "id must be 1-64 letters, digits, dots, dashes or underscores")
+            return
+        }
+        var name = cells.Strip(RestStr(o, "name", bot))
+        if name == "" {
+            name = strings.Copy(bot)
+        }
+        const previous = values.ValueOr<IntegrationClient>(self.Online().Get(bot), NoIntegrationClient())
+        if !previous.IsNull() && !previous.Same(client) {
+            previous.Cancel().Cancel()
+        }
+        client.SetBot(strings.Copy(bot))
+        self.Online().Set(strings.Copy(bot), client.Clone())
+        const c = self.ConversationFor(bot, name)
+        self.QueueSave()
+        self.base.EmitConversationsChanged()
+        const welcome = jsondoc.NewObject()
+        welcome.SetStringMember("type", "welcome")
+        welcome.SetStringMember("conversation", c.IdValue())
+        client.Write(welcome)
+        const pending = values.ValueOr<cells.List<jsondoc.Object>>(self.Queued().Get(bot), cells.NullList<jsondoc.Object>())
+        if !pending.IsNull() {
+            for item in pending.Items() {
+                client.Write(item)
+            }
+            discard self.Queued().Unset(bot)
+        }
+    }
+
+    fn Post(self, client IntegrationClient, o jsondoc.Object) void {
+        const text = RestStr(o, "text", "")
+        if cells.Strip(text) == "" {
+            self.ReplyError(client, "text is empty")
+            return
+        }
+        const group = RestStr(o, "group", "")
+        if group != "" {
+            self.EmitGroupMessage(client.Bot(), group, text)
+            return
+        }
+        const c = self.ConversationFor(client.Bot(), "")
+        const m = messaging.NewMessage()
+        m.SetIdValue(RestStr(o, "id", values.NewUuid()))
+        m.SetConversation(c.IdValue())
+        m.SetAuthorId(client.Bot())
+        m.SetAuthorName(c.Title())
+        m.SetText(strings.Copy(text))
+        m.SetTime(values.RealMicros() / 1000000)
+        m.SetReplyTo(RestStr(o, "reply", ""))
+        for existing in values.ValueOr<cells.List<messaging.Message>>(self.Logs().Get(c.IdValue()), cells.NullList<messaging.Message>()).Items() {
+            if existing.IdValue() == m.IdValue() return
+        }
+        c.SetUnread(c.Unread() + 1)
+        self.Append(c, m)
+        const batch = cells.Handles<messaging.Message>()
+        batch.Add(m.Clone())
+        self.base.EmitIncoming(c.IdValue(), batch)
+        self.base.EmitConversationsChanged()
+    }
+
+    fn Deliver(self, bot String, o jsondoc.Object) void {
+        const client = values.ValueOr<IntegrationClient>(self.Online().Get(bot), NoIntegrationClient())
+        if !client.IsNull() && !client.Cancel().IsCancelled() {
+            client.Write(o)
+            return
+        }
+        var pending = values.ValueOr<cells.List<jsondoc.Object>>(self.Queued().Get(bot), cells.NullList<jsondoc.Object>())
+        if pending.IsNull() {
+            pending = cells.NewList<jsondoc.Object>(fn(value jsondoc.Object) jsondoc.Object { value.Clone() }, fn(left jsondoc.Object, right jsondoc.Object) bool { false })
+            self.Queued().Set(strings.Copy(bot), pending.Clone())
+        }
+        pending.Add(o.Clone())
+        while pending.Size() > SocketChannelQueue() {
+            discard pending.RemoveAt(0)
+        }
+    }
+
+    fn DeliverGroup(self, bot String, group String, title String, author String, text String, messageId String) void {
+        const o = jsondoc.NewObject()
+        o.SetStringMember("type", "message")
+        o.SetStringMember("id", messageId)
+        o.SetStringMember("group", group)
+        o.SetStringMember("group_title", title)
+        o.SetStringMember("author", author)
+        o.SetStringMember("text", text)
+        o.SetIntMember("time", values.RealMicros() / 1000000)
+        self.Deliver(bot, o)
+    }
+
+    fn IsOnline(self, bot String) bool {
+        return self.Online().Has(bot)
+    }
+
+    fn Load(self) void {
+        var text Option<String> = .None
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = values.ReadFile(self.Path()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            text = .Some(got.Text())
+            if !true return
+            const parser = jsondoc.NewParser()
+            const got2 = parser.LoadFromData(cells.OrEmpty(text)) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const root = parser.GetRoot().GetObject()
+            for n in RestArr(root, "conversations").GetElements().Items() {
+                const o = n.GetObject()
+                const c = messaging.ConversationFromJson(o)
+                self.Convs().Set(c.IdValue(), c.Clone())
+                const log = cells.Handles<messaging.Message>()
+                for mn in RestArr(o, "messages").GetElements().Items() {
+                    log.Add(messaging.MessageFromJson(mn.GetObject()))
+                }
+                self.Logs().Set(c.IdValue(), log.Clone())
+            }
+            break
+        }
+    }
+
+    fn QueueSave(self) void {
+        if self.SaveId() != 0 return
+        const owner = self.Clone()
+        self.SetSaveId(sit.AddTimeout(0, 400, fn() bool capture($owner) {
+            owner.SetSaveId(0)
+            owner.Save()
+            return false
+        }))
+    }
+
+    fn Save(self) void {
+        const arr = jsondoc.NewArray()
+        for c in self.Convs().Values().Items() {
+            const o = c.ToJson()
+            const ma = jsondoc.NewArray()
+            const log = values.ValueOr<cells.List<messaging.Message>>(self.Logs().Get(c.IdValue()), cells.NullList<messaging.Message>())
+            if !log.IsNull() {
+                for m in log.Items() {
+                    ma.AddObjectElement(m.ToJson())
+                }
+            }
+            o.SetArrayMember("messages", ma)
+            arr.AddObjectElement(o)
+        }
+        const root = jsondoc.NewObject()
+        root.SetArrayMember("conversations", arr)
+        StoreWriteJson(self.Path(), root)
+    }
+
+    fn ConversationFor(self, bot String, name String) messaging.Conversation {
+        var c = values.ValueOr<messaging.Conversation>(self.Convs().Get(bot), messaging.NoConversation())
+        if c.IsNull() {
+            c = messaging.NewConversation()
+            c.SetIdValue(strings.Copy(bot))
+            c.SetPeer(strings.Copy(bot))
+            c.SetKind(messaging.ConversationKind.Direct)
+            self.Convs().Set(strings.Copy(bot), c.Clone())
+            self.Logs().Set(strings.Copy(bot), cells.Handles<messaging.Message>())
+        }
+        if name != "" {
+            c.SetTitle(strings.Copy(name))
+        }
+        if c.Title() == "" {
+            c.SetTitle(strings.Copy(bot))
+        }
+        return c
+    }
+
+    fn Append(self, c messaging.Conversation, m messaging.Message) void {
+        const log = values.ValueOr<cells.List<messaging.Message>>(self.Logs().Get(c.IdValue()), cells.NullList<messaging.Message>())
+        log.Add(m.Clone())
+        while log.Size() > SocketChannelKeep() {
+            discard log.RemoveAt(0)
+        }
+        c.SetActivity(m.Time())
+        c.SetLastPreview(m.Preview())
+        c.SetLastAuthor(i18n.TrIn("singularity-messages", "You") if m.Outgoing() else m.AuthorName())
+        self.QueueSave()
+    }
+
+    fn TitleOf(self, bot String) String {
+        const c = values.ValueOr<messaging.Conversation>(self.Convs().Get(bot), messaging.NoConversation())
+        return c.Title() if !c.IsNull() else strings.Copy(bot)
+    }
+
+    fn Conversations(self, cancel streams.Cancellable) Result<cells.List<messaging.Conversation>, values.Fault> {
+        const list = cells.Handles<messaging.Conversation>()
+        for c in self.Convs().Values().Items() {
+            list.Add(c.Clone())
+        }
+        return .Ok(list)
+    }
+
+    fn Messages(self, conversation String, after Option<String>, limit i32, cancel streams.Cancellable) Result<cells.List<messaging.Message>, values.Fault> {
+        const list = cells.Handles<messaging.Message>()
+        const log = values.ValueOr<cells.List<messaging.Message>>(self.Logs().Get(conversation), cells.NullList<messaging.Message>())
+        if log.IsNull() return .Ok(list)
+        var take = after.IsNone() || cells.IsText(after, "")
+        for m in log.Items() {
+            if take {
+                list.Add(m.Clone())
+            } else {
+                if cells.IsText(after, m.IdValue()) {
+                    take = true
+                }
+            }
+        }
+        if list.Size() > limit return .Ok(list.Slice(list.Size() - limit, list.Size()))
+        return .Ok(list)
+    }
+
+    fn Send(self, conversation String, text String, replyTo Option<String>, cancel streams.Cancellable) Result<messaging.Message, values.Fault> {
+        const c = values.ValueOr<messaging.Conversation>(self.Convs().Get(conversation), messaging.NoConversation())
+        if c.IsNull() {
+            return .Err(values.NewFault("Singularity.Messaging.MessagingError.NOT_FOUND", i18n.TrIn("singularity-messages", "This integration is not known")))
+        }
+        const m = messaging.NewMessage()
+        m.SetIdValue(values.NewUuid())
+        m.SetConversation(strings.Copy(conversation))
+        m.SetAuthorId("me")
+        m.SetText(strings.Copy(text))
+        m.SetOutgoing(true)
+        m.SetTime(values.RealMicros() / 1000000)
+        const o = jsondoc.NewObject()
+        o.SetStringMember("type", "message")
+        o.SetStringMember("id", m.IdValue())
+        o.SetStringMember("author", values.RealName())
+        o.SetStringMember("text", text)
+        o.SetIntMember("time", m.Time())
+        if !replyTo.IsNone() && !cells.IsText(replyTo, "") {
+            o.SetStringMember("reply", cells.OrEmpty(replyTo))
+            m.SetReplyTo(cells.OrEmpty(replyTo))
+        }
+        self.Deliver(conversation, o)
+        self.Append(c, m)
+        return .Ok(m)
+    }
+
+    fn MarkRead(self, conversation String, message String, cancel streams.Cancellable) Result<bool, values.Fault> {
+        const c = values.ValueOr<messaging.Conversation>(self.Convs().Get(conversation), messaging.NoConversation())
+        if !c.IsNull() && c.Unread() != 0 {
+            c.SetUnread(0)
+            self.QueueSave()
+        }
+        .Ok(true)
+    }
+
+    fn SearchPeople(self, query String, cancel streams.Cancellable) Result<cells.List<messaging.Peer>, values.Fault> {
+        const list = cells.Handles<messaging.Peer>()
+        const q = values.Down(query)
+        for c in self.Convs().Values().Items() {
+            if q == "" || strings.Contains(values.Down(c.Title()), q) {
+                list.Add(messaging.NewPeer(c.IdValue(), c.Title(), i18n.TrIn("singularity-messages", "Connected") if self.IsOnline(c.IdValue()) else i18n.TrIn("singularity-messages", "Offline")))
+            }
+        }
+        return .Ok(list)
+    }
+
+    fn Close(self) void {
+        if !self.Service().IsNull() {
+            self.Service().Stop()
+            self.SetService(streams.NoSocketListener())
+            discard values.RemoveFile(self.SocketPath())
+        }
+        for client in self.Online().Values().Items() {
+            client.Cancel().Cancel()
+        }
+        if self.SaveId() != 0 {
+            discard sit.RemoveSource(self.SaveId())
+            self.SetSaveId(0)
+            self.Save()
+        }
+    }
+}
+
+fn NoSocketChannel() SocketChannel { SocketChannel { base = messaging.NoChannel() cell = cells.NullCell<socketChannelData>() } }
+
+fn socketChannelFields() socketChannelData {
+
+    socketChannelData {
+        path = ""
+        socketPath = ""
+        convs = cells.TextMap<messaging.Conversation>(fn(value messaging.Conversation) messaging.Conversation { value.Clone() })
+        logs = cells.TextMap<cells.List<messaging.Message>>(fn(value cells.List<messaging.Message>) cells.List<messaging.Message> { value.Clone() })
+        online = cells.TextMap<IntegrationClient>(fn(value IntegrationClient) IntegrationClient { value.Clone() })
+        queued = cells.TextMap<cells.List<jsondoc.Object>>(fn(value cells.List<jsondoc.Object>) cells.List<jsondoc.Object> { value.Clone() })
+        serviceValue = streams.NoSocketListener()
+        saveId = 0
+        groupMessageEvent = cells.NewSignal<socketChannelGroupMessage>()
+    }
+}
+
+fn freshSocketChannel() SocketChannel {
+    const cell0 = cells.NewCell(socketChannelFields())
+    SocketChannel { base = messaging.FreshChannel() cell = cell0 }
+}
+
+struct weakSocketChannel {
+    base messaging.WeakChannel
+    cell cells.Cell<socketChannelData>
+
+    fn Clone(self) weakSocketChannel { weakSocketChannel { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Get(self) SocketChannel { SocketChannel { base = self.base.Get() cell = self.cell.Clone() } }
+}
+
+fn weakSocketChannelOf(channel SocketChannel) weakSocketChannel { weakSocketChannel { base = channel.base.Weak() cell = channel.cell.Clone() } }
+
+/// Gives the channel its own operations, which do not keep it alive.
+fn implementSocketChannel(channel SocketChannel) void {
+    const owner = weakSocketChannelOf(channel)
+    const owner2 = weakSocketChannelOf(channel)
+    const owner3 = weakSocketChannelOf(channel)
+    var actions = messaging.NewChannelActions(
+        fn(cancel streams.Cancellable) Result<cells.List<messaging.Conversation>, values.Fault> capture($owner) { owner.Get().Conversations(cancel) },
+        fn(conversation String, after Option<String>, limit i32, cancel streams.Cancellable) Result<cells.List<messaging.Message>, values.Fault> capture($owner2) { owner2.Get().Messages(conversation, after, limit, cancel) },
+        fn(conversation String, text String, replyTo Option<String>, cancel streams.Cancellable) Result<messaging.Message, values.Fault> capture($owner3) { owner3.Get().Send(conversation, text, replyTo, cancel) }
+    )
+    const owner4 = weakSocketChannelOf(channel)
+    actions.MarkRead = .Some(fn(conversation String, message String, cancel streams.Cancellable) Result<bool, values.Fault> capture($owner4) { owner4.Get().MarkRead(conversation, message, cancel) })
+    const owner5 = weakSocketChannelOf(channel)
+    actions.SearchPeople = .Some(fn(query String, cancel streams.Cancellable) Result<cells.List<messaging.Peer>, values.Fault> capture($owner5) { owner5.Get().SearchPeople(query, cancel) })
+    const owner6 = weakSocketChannelOf(channel)
+    actions.Close = .Some(fn() void capture($owner6) { owner6.Get().Close() })
+    channel.base.Implement($actions)
+}
+
+fn NewSocketChannel() SocketChannel {
+    const made = freshSocketChannel()
+    implementSocketChannel(made)
+    made.base.SetIdValue("socket:local")
+    made.base.SetProviderId("socket")
+    made.base.SetTitle(i18n.TrIn("singularity-messages", "Local Integrations"))
+    made.base.SetIconName("network-wired-symbolic")
+    made.base.SetSelfId("me")
+    made.base.SetFeatures(2)
+    made.base.SetRealtime(messaging.Realtime.Push)
+    made.base.SetPollSeconds(300)
+    made.SetPath(values.JoinPath([values.UserDataDirectory(), "singularity", "messages", "socket.json"]))
+    made.SetSocketPath(SocketChannelDefaultSocketPath())
+    made.Load()
+    made.Listen()
+    made
+}
+
+fn SocketChannelKeep() i32 { 1000 }
+
+fn SocketChannelQueue() i32 { 200 }
+
+fn SocketChannelDefaultSocketPath() String {
+    const custom = values.EnvironmentText("SINGULARITY_MESSAGES_SOCKET")
+    if !custom.IsNone() && !cells.IsText(custom, "") return cells.OrEmpty(custom)
+    return values.JoinPath([gio.XdgUserRuntimeDir(), "singularity", "messages.sock"])
+}
+
+fn SocketChannelValidId(id String) bool {
+    return cells.Length(id) > 0 && cells.Length(id) <= 64 && platform.RegexMatchSimple("^[A-Za-z0-9._-]+$", id, 0)
+}

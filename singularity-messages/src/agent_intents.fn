@@ -1,0 +1,259 @@
+package main
+
+import sinty.cells
+import sinty.jsondoc
+import sinty.messaging
+import sinty.values
+
+struct messagesIntentsData {
+    made bool
+}
+
+struct MessagesIntents implements cells.Handle<MessagesIntents> {
+    cell cells.Cell<messagesIntentsData>
+
+    fn Clone(self) MessagesIntents { MessagesIntents { cell = self.cell.Clone() } }
+
+    fn Same(self, other MessagesIntents) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+}
+
+fn NoMessagesIntents() MessagesIntents { MessagesIntents { cell = cells.NullCell<messagesIntentsData>() } }
+
+fn messagesIntentsFields() messagesIntentsData {
+
+    messagesIntentsData {
+        made = true
+    }
+}
+
+fn freshMessagesIntents() MessagesIntents {
+
+    MessagesIntents { cell = cells.NewCell(messagesIntentsFields()) }
+}
+
+fn NewMessagesIntents() MessagesIntents {
+    const made = freshMessagesIntents()
+    made
+}
+
+fn MessagesIntentsTarget() String { "{\"type\":\"object\",\"properties\":{\"channel\":{\"type\":\"string\"},\"conversation\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"channel\",\"conversation\"]}" }
+
+fn MessagesIntentsText(args jsondoc.Object, key String) String {
+    return args.GetStringMember(key) if args.HasMember(key) else ""
+}
+
+fn MessagesIntentsLimit(args jsondoc.Object, fallback i64) i64 {
+    const n i64 = args.GetIntMember("limit") if args.HasMember("limit") else fallback
+    return values.ClampI64(n, 1, 500)
+}
+
+fn MessagesIntentsKindName(kind messaging.ConversationKind) String {
+    return kind.ToId()
+}
+
+fn MessagesIntentsConversation(ch messaging.Channel, c messaging.Conversation) jsondoc.Node {
+    const b = jsondoc.NewBuilder()
+    b.BeginObject()
+    b.SetMemberName("channel")
+    b.AddStringValue(ch.IdValue())
+    b.SetMemberName("account")
+    b.AddStringValue(ch.Title())
+    b.SetMemberName("conversation")
+    b.AddStringValue(c.IdValue())
+    b.SetMemberName("title")
+    b.AddStringValue(c.Title())
+    b.SetMemberName("kind")
+    b.AddStringValue(MessagesIntentsKindName(c.Kind()))
+    b.SetMemberName("peer")
+    b.AddStringValue(c.Peer())
+    b.SetMemberName("unread")
+    b.AddIntValue(i64.From(c.Unread()))
+    b.SetMemberName("last_author")
+    b.AddStringValue(c.LastAuthor())
+    b.SetMemberName("last_preview")
+    b.AddStringValue(c.LastPreview())
+    b.SetMemberName("read_only")
+    b.AddBooleanValue(c.ReadOnly())
+    b.EndObject()
+    return b.GetRoot()
+}
+
+fn MessagesIntentsMessage(m messaging.Message) jsondoc.Node {
+    const b = jsondoc.NewBuilder()
+    b.BeginObject()
+    b.SetMemberName("id")
+    b.AddStringValue(m.IdValue())
+    b.SetMemberName("author")
+    b.AddStringValue("me" if m.Outgoing() else m.AuthorName())
+    b.SetMemberName("time")
+    b.AddIntValue(m.Time())
+    b.SetMemberName("text")
+    b.AddStringValue("" if m.Deleted() else m.Text())
+    b.SetMemberName("outgoing")
+    b.AddBooleanValue(m.Outgoing())
+    if m.ReplyPreview() != "" {
+        b.SetMemberName("reply_to")
+        b.AddStringValue(m.ReplyPreview())
+    }
+    if m.Attachments().Size() > 0 {
+        b.SetMemberName("attachments")
+        b.AddIntValue(i64.From(m.Attachments().Size()))
+    }
+    b.EndObject()
+    return b.GetRoot()
+}
+
+fn MessagesIntentsArray(list jsondoc.Array) jsondoc.Node {
+    const node = jsondoc.NewNode(jsondoc.NodeType.Array)
+    node.SetArray(list)
+    return node
+}
+
+fn MessagesIntentsFindChannel(app MessagesApp, id String) Result<messaging.Channel, values.Fault> {
+    var ch = app.Engine().Channel(id)
+    if ch.IsNull() {
+        app.Engine().Discover()
+        ch = app.Engine().Channel(id)
+    }
+    if ch.IsNull() {
+        return .Err(values.NewFault("GLib.IOError.NOT_FOUND", "no account " + id))
+    }
+    return .Ok(ch)
+}
+
+fn MessagesIntentsListAsync(app MessagesApp, args jsondoc.Object) Result<jsondoc.Node, values.Fault> {
+    if app.Engine().GetChannels().Size() == 0 {
+        app.Engine().Discover()
+    }
+    const result = jsondoc.NewArray()
+    const max = MessagesIntentsLimit(args, 50)
+    for e in app.Engine().Entries(.Some(MessagesIntentsText(args, "channel")), MessagesIntentsText(args, "query")).Items() {
+        if i64.From(result.GetLength()) == max break
+        if args.HasMember("unread_only") && args.GetBooleanMember("unread_only") && e.Conversation().Unread() == 0 continue
+        result.AddElement(MessagesIntentsConversation(e.Channel(), e.Conversation()))
+    }
+    const accounts = jsondoc.NewArray()
+    for ch in app.Engine().GetChannels().Items() {
+        const a = jsondoc.NewObject()
+        a.SetStringMember("channel", ch.IdValue())
+        a.SetStringMember("title", ch.Title())
+        accounts.AddObjectElement(a)
+    }
+    const o = jsondoc.NewObject()
+    o.SetArrayMember("accounts", accounts)
+    o.SetArrayMember("conversations", result)
+    o.SetIntMember("unread", i64.From(app.Engine().UnreadTotal()))
+    const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+    node.SetObject(o)
+    return .Ok(node)
+}
+
+fn MessagesIntentsReadAsync(app MessagesApp, args jsondoc.Object) Result<jsondoc.Node, values.Fault> {
+    const got = MessagesIntentsFindChannel(app, MessagesIntentsText(args, "channel")) else fault { return .Err(fault) }
+    const ch = got.Clone()
+    const conv = MessagesIntentsText(args, "conversation")
+    const c = app.Engine().FindConversation(ch.IdValue(), conv)
+    if c.IsNull() {
+        return .Err(values.NewFault("GLib.IOError.NOT_FOUND", "no conversation " + conv))
+    }
+    app.Engine().Load(ch, conv)
+    const all = app.Engine().Messages(ch.IdValue(), conv)
+    const max = MessagesIntentsLimit(args, 50)
+    const start = values.IntOfI64(values.MaxLong(0, i64.From(all.Size()) - max))
+    const list = jsondoc.NewArray()
+    for i in range(start, all.Size(), 1) {
+        if all.At(i).System() continue
+        list.AddElement(MessagesIntentsMessage(all.At(i)))
+    }
+    const node = MessagesIntentsConversation(ch, c)
+    node.GetObject().SetArrayMember("messages", list)
+    return .Ok(node)
+}
+
+fn MessagesIntentsSendAsync(app MessagesApp, args jsondoc.Object) Result<jsondoc.Node, values.Fault> {
+    const got = MessagesIntentsFindChannel(app, MessagesIntentsText(args, "channel")) else fault { return .Err(fault) }
+    const ch = got.Clone()
+    var conv Option<String> = .Some(MessagesIntentsText(args, "conversation"))
+    const body = cells.Strip(MessagesIntentsText(args, "text"))
+    if body == "" {
+        return .Err(values.NewFault("GLib.IOError.INVALID_ARGUMENT", "the message is empty"))
+    }
+    if app.Engine().FindConversation(ch.IdValue(), cells.OrEmpty(conv)).IsNull() {
+        const started = app.Engine().Start(ch, cells.OrEmpty(conv))
+        if started.IsNone() {
+            return .Err(values.NewFault("GLib.IOError.NOT_FOUND", "cannot start a conversation with " + cells.OrEmpty(conv)))
+        }
+        conv = cells.CopyOption(started)
+    }
+    const c = app.Engine().FindConversation(ch.IdValue(), cells.OrEmpty(conv))
+    if !c.IsNull() && c.ReadOnly() {
+        return .Err(values.NewFault("GLib.IOError.PERMISSION_DENIED", "this conversation is read only"))
+    }
+    app.Engine().Send(ch, cells.OrEmpty(conv), body, .None)
+    var last = messaging.NoMessage()
+    for m in app.Engine().Messages(ch.IdValue(), cells.OrEmpty(conv)).Items() {
+        if m.Outgoing() && m.Text() == body {
+            last = m.Clone()
+        }
+    }
+    const o = jsondoc.NewObject()
+    o.SetStringMember("channel", ch.IdValue())
+    o.SetStringMember("conversation", cells.OrEmpty(conv))
+    o.SetBooleanMember("verified", !last.IsNull() && last.State() != messaging.MessageState.Failed)
+    if !last.IsNull() {
+        o.SetStringMember("state", last.State().ToId())
+    }
+    const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+    node.SetObject(o)
+    return .Ok(node)
+}
+
+fn MessagesIntentsRun(app MessagesApp, reply Unported_Singularity_AppIntentReply, args jsondoc.Object, which i32) void {
+    app.base().Hold()
+    var failure Option<values.Fault> = .None
+    while true {
+        var node = jsondoc.NoNode()
+        if which == 0 {
+            const got = MessagesIntentsListAsync(app, args) else fault {
+                failure = .Some(fault)
+                break
+            }
+            node = got.Clone()
+        } else {
+            if which == 1 {
+                const got = MessagesIntentsReadAsync(app, args) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                node = got.Clone()
+            } else {
+                const got = MessagesIntentsSendAsync(app, args) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                node = got.Clone()
+            }
+        }
+        unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_agent_intents:144", "call through Singularity.Apps.Messages.MessagesIntents.run.reply")
+        break
+    }
+    match failure {
+        Some(e): {
+            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_agent_intents:146", "call through Singularity.Apps.Messages.MessagesIntents.run.reply")
+        }
+        None: {}
+    }
+    app.base().Release()
+}
+
+fn MessagesIntentsInstall(app MessagesApp) void {
+    const agent = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_agent_intents:152", "member Singularity.Application.agent of Singularity.Application")
+    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_agent_intents:153", "call Singularity.AppAgent.add_async_intent on Singularity.AppAgent")
+    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_agent_intents:156", "call Singularity.AppAgent.add_async_intent on Singularity.AppAgent")
+    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_agent_intents:158", "AddIntent takes only name String, description String, schema String, risk IntentRisk")
+    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_agent_intents:171", "call Singularity.AppAgent.add_async_intent on Singularity.AppAgent")
+}

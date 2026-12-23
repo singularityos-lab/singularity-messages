@@ -1,0 +1,575 @@
+package main
+
+import sinty
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.messaging
+import sinty.platform
+import sinty.values
+import sit
+import std.format
+import std.text as strings
+
+struct composerSendText {
+    text String
+    replyTo messaging.Message
+}
+
+struct composerEditText {
+    message messaging.Message
+    text String
+}
+
+struct composerSendFiles {
+    files cells.List<platform.File>
+    text String
+    replyTo messaging.Message
+}
+
+struct composerData {
+    viewValue Option<sit.TextView>
+    sendBtn Option<sit.Button>
+    attachBtn Option<sit.Button>
+    emojiBtn Option<sit.MenuButton>
+    contextBar Option<sit.Box>
+    contextLabel Option<sit.Label>
+    trayScroll Option<sit.ScrolledWindow>
+    tray Option<sit.Box>
+    pending cells.List<platform.File>
+    attachments bool
+    mode String
+    target messaging.Message
+    sendTextEvent cells.Signal<composerSendText>
+    editTextEvent cells.Signal<composerEditText>
+    sendFilesEvent cells.Signal<composerSendFiles>
+    attachEvent cells.Signal<bool>
+    editLastEvent cells.Signal<bool>
+}
+
+struct Composer implements cells.Handle<Composer> {
+    native Option<sit.Box>
+    cell cells.Cell<composerData>
+
+    fn Clone(self) Composer { Composer { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other Composer) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn base(self) sit.Box { values.Must(self.native) }
+
+    fn View(self) sit.TextView { cells.Read(self.cell, fn(data composerData) sit.TextView { values.Must(data.viewValue) }) }
+
+    fn SetView(self, value sit.TextView) void { self.cell.Edit(fn(&data composerData) void capture(value) { data.viewValue = .Some(value) }) }
+
+    fn SendBtn(self) sit.Button { cells.Read(self.cell, fn(data composerData) sit.Button { values.Must(data.sendBtn) }) }
+
+    fn SetSendBtn(self, value sit.Button) void { self.cell.Edit(fn(&data composerData) void capture(value) { data.sendBtn = .Some(value) }) }
+
+    fn AttachBtn(self) sit.Button { cells.Read(self.cell, fn(data composerData) sit.Button { values.Must(data.attachBtn) }) }
+
+    fn SetAttachBtn(self, value sit.Button) void { self.cell.Edit(fn(&data composerData) void capture(value) { data.attachBtn = .Some(value) }) }
+
+    fn EmojiBtn(self) sit.MenuButton { cells.Read(self.cell, fn(data composerData) sit.MenuButton { values.Must(data.emojiBtn) }) }
+
+    fn SetEmojiBtn(self, value sit.MenuButton) void { self.cell.Edit(fn(&data composerData) void capture(value) { data.emojiBtn = .Some(value) }) }
+
+    fn ContextBar(self) sit.Box { cells.Read(self.cell, fn(data composerData) sit.Box { values.Must(data.contextBar) }) }
+
+    fn SetContextBar(self, value sit.Box) void { self.cell.Edit(fn(&data composerData) void capture(value) { data.contextBar = .Some(value) }) }
+
+    fn ContextLabel(self) sit.Label { cells.Read(self.cell, fn(data composerData) sit.Label { values.Must(data.contextLabel) }) }
+
+    fn SetContextLabel(self, value sit.Label) void { self.cell.Edit(fn(&data composerData) void capture(value) { data.contextLabel = .Some(value) }) }
+
+    fn TrayScroll(self) sit.ScrolledWindow { cells.Read(self.cell, fn(data composerData) sit.ScrolledWindow { values.Must(data.trayScroll) }) }
+
+    fn SetTrayScroll(self, value sit.ScrolledWindow) void { self.cell.Edit(fn(&data composerData) void capture(value) { data.trayScroll = .Some(value) }) }
+
+    fn Tray(self) sit.Box { cells.Read(self.cell, fn(data composerData) sit.Box { values.Must(data.tray) }) }
+
+    fn SetTray(self, value sit.Box) void { self.cell.Edit(fn(&data composerData) void capture(value) { data.tray = .Some(value) }) }
+
+    fn Pending(self) cells.List<platform.File> { cells.Read(self.cell, fn(data composerData) cells.List<platform.File> { data.pending.Clone() }) }
+
+    fn SetPending(self, value cells.List<platform.File>) void { self.cell.Edit(fn(&data composerData) void capture(value) { data.pending = value.Clone() }) }
+
+    fn Attachments(self) bool { cells.Read(self.cell, fn(data composerData) bool { data.attachments }) }
+
+    fn SetAttachments(self, value bool) void { self.cell.Edit(fn(&data composerData) void capture(value) { data.attachments = value }) }
+
+    fn Mode(self) String { cells.Read(self.cell, fn(data composerData) String { strings.Copy(data.mode) }) }
+
+    fn SetMode(self, value String) void { self.cell.Edit(fn(&data composerData) void capture(value) { data.mode = strings.Copy(value) }) }
+
+    fn Target(self) messaging.Message { cells.Read(self.cell, fn(data composerData) messaging.Message { data.target.Clone() }) }
+
+    fn SetTarget(self, value messaging.Message) void { self.cell.Edit(fn(&data composerData) void capture(value) { data.target = value.Clone() }) }
+
+    fn OnSendText(self, $handler fn(String, messaging.Message) void) u64 { cells.Read(self.cell, fn(data composerData) cells.Signal<composerSendText> { data.sendTextEvent.Clone() }).Connect(fn(value composerSendText) void capture($handler) { handler(value.text, value.replyTo) }) }
+
+    fn EmitSendText(self, text String, replyTo messaging.Message) void { cells.Read(self.cell, fn(data composerData) cells.Signal<composerSendText> { data.sendTextEvent.Clone() }).Emit(composerSendText { text = strings.Copy(text) replyTo = replyTo.Clone() }) }
+
+    fn ForgetSendText(self, id u64) void { cells.Read(self.cell, fn(data composerData) cells.Signal<composerSendText> { data.sendTextEvent.Clone() }).Disconnect(id) }
+
+    fn OnEditText(self, $handler fn(messaging.Message, String) void) u64 { cells.Read(self.cell, fn(data composerData) cells.Signal<composerEditText> { data.editTextEvent.Clone() }).Connect(fn(value composerEditText) void capture($handler) { handler(value.message, value.text) }) }
+
+    fn EmitEditText(self, message messaging.Message, text String) void { cells.Read(self.cell, fn(data composerData) cells.Signal<composerEditText> { data.editTextEvent.Clone() }).Emit(composerEditText { message = message.Clone() text = strings.Copy(text) }) }
+
+    fn ForgetEditText(self, id u64) void { cells.Read(self.cell, fn(data composerData) cells.Signal<composerEditText> { data.editTextEvent.Clone() }).Disconnect(id) }
+
+    fn OnSendFiles(self, $handler fn(cells.List<platform.File>, String, messaging.Message) void) u64 { cells.Read(self.cell, fn(data composerData) cells.Signal<composerSendFiles> { data.sendFilesEvent.Clone() }).Connect(fn(value composerSendFiles) void capture($handler) { handler(value.files, value.text, value.replyTo) }) }
+
+    fn EmitSendFiles(self, files cells.List<platform.File>, text String, replyTo messaging.Message) void { cells.Read(self.cell, fn(data composerData) cells.Signal<composerSendFiles> { data.sendFilesEvent.Clone() }).Emit(composerSendFiles { files = files.Clone() text = strings.Copy(text) replyTo = replyTo.Clone() }) }
+
+    fn ForgetSendFiles(self, id u64) void { cells.Read(self.cell, fn(data composerData) cells.Signal<composerSendFiles> { data.sendFilesEvent.Clone() }).Disconnect(id) }
+
+    fn OnAttach(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data composerData) cells.Signal<bool> { data.attachEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitAttach(self) void { cells.Read(self.cell, fn(data composerData) cells.Signal<bool> { data.attachEvent.Clone() }).Emit(true) }
+
+    fn ForgetAttach(self, id u64) void { cells.Read(self.cell, fn(data composerData) cells.Signal<bool> { data.attachEvent.Clone() }).Disconnect(id) }
+
+    fn OnEditLast(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data composerData) cells.Signal<bool> { data.editLastEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitEditLast(self) void { cells.Read(self.cell, fn(data composerData) cells.Signal<bool> { data.editLastEvent.Clone() }).Emit(true) }
+
+    fn ForgetEditLast(self, id u64) void { cells.Read(self.cell, fn(data composerData) cells.Signal<bool> { data.editLastEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data composerData) cells.Signal<composerSendText> { data.sendTextEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data composerData) cells.Signal<composerEditText> { data.editTextEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data composerData) cells.Signal<composerSendFiles> { data.sendFilesEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data composerData) cells.Signal<bool> { data.attachEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data composerData) cells.Signal<bool> { data.editLastEvent.Clone() }).Disconnect(id)
+    }
+
+    fn SetFeatures(self, f i32, readOnly bool) void {
+        self.SetAttachments((f & 1) != 0)
+        self.AttachBtn().SetVisible(self.Attachments())
+        if !self.Attachments() {
+            self.ClearFiles()
+        }
+        self.base().SetSensitive(!readOnly)
+        self.View().UpdateProperty(sit.AccessibleProperty.Placeholder, sit.AccessibleString(i18n.TrIn("singularity-messages", "Only some people can write here") if readOnly else i18n.TrIn("singularity-messages", "Message")))
+    }
+
+    fn Text(self) String {
+        var a = sit.TextBufferStartIter(sit.NewTextBuffer(.None))
+        var b = sit.TextBufferStartIter(sit.NewTextBuffer(.None))
+        a = sit.TextBufferIterAtOffset(self.View().GetBuffer(), 0)
+        b = sit.TextBufferIterAtOffset(self.View().GetBuffer(), -1)
+        return sit.TextBufferRangeText(self.View().GetBuffer(), a, b, false)
+    }
+
+    fn SetText(self, t String) void {
+        self.View().GetBuffer().SetText(strings.Copy(t), -1)
+    }
+
+    fn FocusEntry(self) void {
+        discard self.View().GrabFocus()
+    }
+
+    fn ReplyTo(self, m messaging.Message) void {
+        self.SetMode("reply")
+        self.SetTarget(m.Clone())
+        self.ContextLabel().SetLabel(i18n.Fill2(i18n.TrIn("singularity-messages", "Replying to %s: %s"), (i18n.TrIn("singularity-messages", "yourself") if m.Outgoing() else m.AuthorName()), m.Preview()))
+        self.ContextBar().SetVisible(true)
+        self.FocusEntry()
+    }
+
+    fn Edit(self, m messaging.Message) void {
+        self.SetMode("edit")
+        self.SetTarget(m.Clone())
+        self.ContextLabel().SetLabel(i18n.TrIn("singularity-messages", "Editing your message"))
+        self.ContextBar().SetVisible(true)
+        self.SetText(m.Text())
+        self.FocusEntry()
+    }
+
+    fn ClearContext(self) void {
+        if self.Mode() == "edit" {
+            self.SetText("")
+        }
+        self.SetMode("")
+        self.SetTarget(messaging.NoMessage())
+        self.ContextBar().SetVisible(false)
+    }
+
+    fn AddFile(self, file platform.File) void {
+        if !self.Attachments() return
+        for f in self.Pending().Items() {
+            if f.Equal(file) return
+        }
+        self.Pending().Add(file.Clone())
+        const chip = sit.NewOverlay()
+        chip.AddCssClass("messages-composer-chip")
+        chip.SetSizeRequest(72, 72)
+        chip.SetValign(sit.Align.Start)
+        chip.SetOverflow(sit.Overflow.Hidden)
+        chip.SetTooltipText(cells.OrEmpty(file.GetBasename()))
+        var typeValue Option<String> = .None
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = platform.QueryInfo(file, true) else fault {
+                failure = .Some(fault)
+                break
+            }
+            typeValue = got.GetContentType()
+            break
+        }
+        if !typeValue.IsNone() && unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_composer:196", "function GLib.ContentType.is_mime_type") {
+            const pic = sit.NewPictureForFile(file)
+            pic.SetContentFit(sit.ContentFit.Cover)
+            pic.SetSizeRequest(72, 72)
+            chip.SetChild(pic)
+        } else {
+            const box = sit.NewBox(sit.Orientation.Vertical, 4)
+            box.SetSizeRequest(72, 72)
+            box.SetValign(sit.Align.Center)
+            const icon = sit.NewImageFromGicon(unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_composer:205", "function GLib.ContentType.get_icon") if !typeValue.IsNone() else unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_composer:205", "new GLib.ThemedIcon (GLib.ThemedIcon)"))
+            icon.SetPixelSize(32)
+            box.Append(icon)
+            const name = sit.NewLabel(cells.OrEmpty(file.GetBasename()))
+            name.SetEllipsize(sit.EllipsizeMode.Middle)
+            name.SetMaxWidthChars(8)
+            name.AddCssClass("caption")
+            box.Append(name)
+            chip.SetChild(box)
+        }
+        const remove = sit.NewButtonFromIconName("window-close-symbolic")
+        remove.AddCssClass("circular")
+        remove.AddCssClass("messages-composer-remove")
+        remove.SetHalign(sit.Align.End)
+        remove.SetValign(sit.Align.Start)
+        remove.SetTooltipText(i18n.TrIn("singularity-messages", "Remove"))
+        const owner = self.Clone()
+        const file2 = file.Clone()
+        discard remove.OnClicked(fn() void capture($owner, $file2, chip) {
+            discard owner.Pending().Remove(file2)
+            owner.Tray().Remove(chip)
+            ComposerForget(file2)
+            owner.UpdateTray()
+        })
+        chip.AddOverlay(remove)
+        self.Tray().Append(chip)
+        self.UpdateTray()
+        self.FocusEntry()
+    }
+
+    fn SaveState(self) appcore.Variant {
+        const files = appcore.NewVariantBuilder("as")
+        for f in self.Pending().Items() {
+            files.AddValue(appcore.VariantString(sinty.MigrationPortablePath(f)))
+        }
+        return appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(self.Mode()), appcore.VariantString(self.Target().IdValue() if !self.Target().IsNull() else ""), appcore.VariantString(self.Text()), files.End()]))
+    }
+
+    fn Files(self) cells.List<String> {
+        var all = cells.Texts()
+        for f in self.Pending().Items() {
+            all.Add(sinty.MigrationPortablePath(f))
+        }
+        return all.Copy()
+    }
+
+    fn RestoreState(self, stateValue appcore.Variant, messages cells.List<messaging.Message>) void {
+        var savedMode Option<String> = .None
+        var targetId Option<String> = .None
+        var savedText Option<String> = .None
+        var files = appcore.NoVariant()
+        savedMode = .Some(stateValue.GetChildValue(0).GetString())
+        targetId = .Some(stateValue.GetChildValue(1).GetString())
+        savedText = .Some(stateValue.GetChildValue(2).GetString())
+        files = stateValue.GetChildValue(3).Clone()
+        for m in messages.Items() {
+            if !cells.IsText(targetId, m.IdValue()) continue
+            if cells.IsText(savedMode, "reply") {
+                self.ReplyTo(m)
+            } else {
+                if cells.IsText(savedMode, "edit") {
+                    self.Edit(m)
+                }
+            }
+            break
+        }
+        self.SetText(cells.OrEmpty(savedText))
+        var path Option<String> = .None
+        const it = appcore.NewVariantIter(files)
+        while true {
+            const entry = it.NextValue()
+            if !entry.IsNull() {
+                path = .Some(entry.GetString())
+            }
+            if !(!entry.IsNull()) break
+            self.AddFile(unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_composer:258", "function Singularity.Migration.local_file"))
+        }
+    }
+
+    fn HasFiles(self) bool {
+        return self.Pending().Size() > 0
+    }
+
+    fn ClearFiles(self) void {
+        for f in self.Pending().Items() {
+            ComposerForget(f)
+        }
+        self.Pending().Clear()
+        var w Option<sit.WidgetRef> = .None
+        while true {
+            w = self.Tray().GetFirstChild()
+            if !(!w.IsNone()) break
+            self.Tray().Remove(values.Must(w))
+        }
+        self.UpdateTray()
+    }
+
+    fn UpdateTray(self) void {
+        self.TrayScroll().SetVisible(self.Pending().Size() > 0)
+        self.UpdateSend()
+    }
+
+    fn UpdateSend(self) void {
+        self.SendBtn().SetSensitive(cells.Strip(self.Text()) != "" || self.Pending().Size() > 0 && self.Mode() != "edit")
+    }
+
+    fn PasteFiles(self, clipboard sit.Clipboard) bool {
+        const formats = clipboard.GetFormats()
+        if formats.ContainGtype(unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_composer:297", "typeof")) {
+            const owner = self.Clone()
+            fibers.Start(fn() void capture(clipboard, $owner) {
+                unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_composer:298", "call Sit.Clipboard.read_value_async on Sit.Clipboard")
+                var failure Option<values.Fault> = .None
+                while true {
+                    const list = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_composer:300", "cast from void* to Sit.FileList")
+                    for f in unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_composer:301", "call Sit.FileList.get_files on Sit.FileList").Items() {
+                        owner.AddFile(f)
+                    }
+                    break
+                }
+            })
+            return true
+        }
+        if !formats.ContainGtype(unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_composer:307", "typeof")) return false
+        const owner = self.Clone()
+        fibers.Start(fn() void capture(clipboard, $owner) {
+            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_composer:308", "ReadTextureAsync wants cancellation Option<concurrent.Cancellation>, ready fn(Clipboard, $ClipboardReadResult) void")
+            var failure Option<values.Fault> = .None
+            while true {
+                const texture =
+                if texture.IsNone() return
+                discard values.MakeDirectories(ComposerPasteDir())
+                const stamp = platform.DateTimeNowLocal().Format("%Y%m%d-%H%M%S")
+                var path = values.JoinPath([ComposerPasteDir(), i18n.TrIn("singularity-messages", "Image") + "-" + stamp + ".png"])
+                var i = 2
+                while values.FileExists(path) {
+                    path = values.JoinPath([ComposerPasteDir(), i18n.TrIn("singularity-messages", "Image") + "-" + stamp + "-" + format.I32(i) + ".png"])
+                    i += 1
+                }
+                if values.Must(texture).SaveToPng(path) {
+                    owner.AddFile(platform.FileForPath(path))
+                }
+                break
+            }
+        })
+        return true
+    }
+
+    fn Submit(self) void {
+        const t = cells.Strip(self.Text())
+        if self.Mode() != "edit" && self.Pending().Size() > 0 {
+            const files = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+            files.AddAll(self.Pending())
+            self.Pending().Clear()
+            var w Option<sit.WidgetRef> = .None
+            while true {
+                w = self.Tray().GetFirstChild()
+                if !(!w.IsNone()) break
+                self.Tray().Remove(values.Must(w))
+            }
+            self.UpdateTray()
+            self.EmitSendFiles(files, t, self.Target() if self.Mode() == "reply" else messaging.NoMessage())
+            self.SetText("")
+            self.SetMode("")
+            self.SetTarget(messaging.NoMessage())
+            self.ContextBar().SetVisible(false)
+            return
+        }
+        if t == "" return
+        if self.Mode() == "edit" && !self.Target().IsNull() {
+            self.EmitEditText(self.Target(), t)
+        } else {
+            self.EmitSendText(t, self.Target() if self.Mode() == "reply" else messaging.NoMessage())
+        }
+        self.SetText("")
+        self.SetMode("")
+        self.SetTarget(messaging.NoMessage())
+        self.ContextBar().SetVisible(false)
+    }
+}
+
+fn NoComposer() Composer { Composer { native = .None cell = cells.NullCell<composerData>() } }
+
+fn composerFields() composerData {
+
+    composerData {
+        viewValue = .None
+        sendBtn = .None
+        attachBtn = .None
+        emojiBtn = .None
+        contextBar = .None
+        contextLabel = .None
+        trayScroll = .None
+        tray = .None
+        pending = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+        attachments = true
+        mode = ""
+        target = messaging.NoMessage()
+        sendTextEvent = cells.NewSignal<composerSendText>()
+        editTextEvent = cells.NewSignal<composerEditText>()
+        sendFilesEvent = cells.NewSignal<composerSendFiles>()
+        attachEvent = cells.NewSignal<bool>()
+        editLastEvent = cells.NewSignal<bool>()
+    }
+}
+
+fn freshComposer() Composer {
+    const base = sit.NewBox(sit.Orientation.Horizontal, 0)
+    Composer { native = .Some(base) cell = cells.NewCell(composerFields()) }
+}
+
+fn NewComposer() Composer {
+    const made = freshComposer()
+    made.base().SetOrientation(sit.Orientation.Vertical)
+    made.base().SetSpacing(0)
+    made.base().AddCssClass("messages-composer")
+    made.SetContextBar(sit.NewBox(sit.Orientation.Horizontal, 8))
+    made.ContextBar().AddCssClass("messages-composer-context")
+    made.ContextBar().SetVisible(false)
+    const ctxIcon = sit.NewImageFromIconName("mail-reply-sender-symbolic")
+    ctxIcon.SetPixelSize(16)
+    made.ContextBar().Append(ctxIcon)
+    made.SetContextLabel(sit.NewLabel(""))
+    made.ContextLabel().SetXalign(0)
+    made.ContextLabel().SetHexpand(true)
+    made.ContextLabel().SetEllipsize(sit.EllipsizeMode.End)
+    made.ContextBar().Append(made.ContextLabel())
+    const cancel = sit.NewButtonFromIconName("window-close-symbolic")
+    cancel.AddCssClass("flat")
+    cancel.SetTooltipText(i18n.TrIn("singularity-messages", "Cancel"))
+    const owner = made.Clone()
+    discard cancel.OnClicked(fn() void capture($owner) {
+        owner.ClearContext()
+    })
+    made.ContextBar().Append(cancel)
+    made.base().Append(made.ContextBar())
+    made.SetTray(sit.NewBox(sit.Orientation.Horizontal, 8))
+    made.Tray().AddCssClass("messages-composer-tray")
+    made.SetTrayScroll(sit.NewScrolledWindow())
+    const policy = made.TrayScroll().GetPolicy()
+    made.TrayScroll().SetPolicy(policy.HscrollbarPolicy, sit.PolicyType.Never)
+    made.TrayScroll().SetPropagateNaturalHeight(true)
+    made.TrayScroll().SetChild(made.Tray())
+    made.TrayScroll().SetVisible(false)
+    made.base().Append(made.TrayScroll())
+    const row = sit.NewBox(sit.Orientation.Horizontal, 6)
+    row.AddCssClass("messages-composer-row")
+    made.SetAttachBtn(sit.NewButtonFromIconName("mail-attachment-symbolic"))
+    made.AttachBtn().AddCssClass("flat")
+    made.AttachBtn().SetValign(sit.Align.End)
+    made.AttachBtn().SetTooltipText(i18n.TrIn("singularity-messages", "Send a File"))
+    const owner2 = made.Clone()
+    discard made.AttachBtn().OnClicked(fn() void capture($owner2) {
+        owner2.EmitAttach()
+    })
+    row.Append(made.AttachBtn())
+    const frame = sit.NewBox(sit.Orientation.Horizontal, 0)
+    frame.AddCssClass("messages-entry")
+    frame.SetHexpand(true)
+    const scroll = sit.NewScrolledWindow()
+    const policy2 = scroll.GetPolicy()
+    scroll.SetPolicy(sit.PolicyType.Never, policy2.VscrollbarPolicy)
+    scroll.SetPropagateNaturalHeight(true)
+    scroll.SetMaxContentHeight(160)
+    scroll.SetHexpand(true)
+    made.SetView(sit.NewTextView())
+    made.View().SetWrapMode(sit.WrapMode.WordChar)
+    made.View().SetAcceptsTab(false)
+    made.View().SetTopMargin(8)
+    made.View().SetBottomMargin(8)
+    made.View().SetLeftMargin(10)
+    made.View().SetRightMargin(10)
+    made.View().AddCssClass("messages-entry-view")
+    made.View().UpdateProperty(sit.AccessibleProperty.Label, sit.AccessibleString(i18n.TrIn("singularity-messages", "Message")))
+    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_composer:83", "function Singularity.Text.SpellIntegration.attach")
+    scroll.SetChild(made.View())
+    frame.Append(scroll)
+    const chooser = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_composer:87", "new Sit.EmojiChooser (Sit.EmojiChooser)")
+    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_composer:88", "signal Sit.EmojiChooser.emoji_picked")
+    made.SetEmojiBtn(sit.NewMenuButton())
+    made.EmojiBtn().SetIconName("face-smile-symbolic")
+    made.EmojiBtn().AddCssClass("flat")
+    made.EmojiBtn().SetValign(sit.Align.End)
+    made.EmojiBtn().SetTooltipText(i18n.TrIn("singularity-messages", "Insert Emoji"))
+    made.EmojiBtn().SetPopover(chooser)
+    frame.Append(made.EmojiBtn())
+    row.Append(frame)
+    made.SetSendBtn(sit.NewButtonFromIconName("mail-send-symbolic"))
+    made.SendBtn().AddCssClass("suggested-action")
+    made.SendBtn().AddCssClass("circular")
+    made.SendBtn().SetValign(sit.Align.End)
+    made.SendBtn().SetTooltipText(i18n.TrIn("singularity-messages", "Send (Enter)"))
+    made.SendBtn().SetSensitive(false)
+    const owner3 = made.Clone()
+    discard made.SendBtn().OnClicked(fn() void capture($owner3) {
+        owner3.Submit()
+    })
+    row.Append(made.SendBtn())
+    made.base().Append(row)
+    const owner4 = made.Clone()
+    discard made.View().GetBuffer().OnChanged(fn() void capture($owner4) {
+        owner4.UpdateSend()
+    })
+    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_composer:112", "signal Sit.TextView.paste_clipboard")
+    const keys = sit.NewEventControllerKey()
+    const owner5 = made.Clone()
+    discard keys.OnKeyPressed(fn(val u32, code u32, stateValue u32) bool capture($owner5) {
+        const shift = (stateValue & sit.ModifierTypeShiftMask()) != 0
+        if (val == sit.KeyReturn() || val == sit.KeyKP_Enter()) && !shift {
+            owner5.Submit()
+            return true
+        }
+        if val == sit.KeyEscape() && owner5.Mode() != "" {
+            owner5.ClearContext()
+            return true
+        }
+        if val == sit.KeyUp() && owner5.Text() == "" && owner5.Mode() == "" {
+            owner5.EmitEditLast()
+            return true
+        }
+        return false
+    })
+    made.View().AddController(keys)
+    made
+}
+
+fn ComposerPasteDir() String {
+    return values.JoinPath([values.UserCacheDirectory(), "singularity-messages", "paste"])
+}
+
+fn ComposerForget(file platform.File) void {
+    const path = file.GetPath()
+    if path.IsNone() || !strings.StartsWith(cells.OrEmpty(path), ComposerPasteDir() + "/") return
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = file.Delete() else fault {
+            failure = .Some(fault)
+            break
+        }
+        break
+    }
+}

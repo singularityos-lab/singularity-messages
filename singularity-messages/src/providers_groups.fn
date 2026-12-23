@@ -1,0 +1,711 @@
+package main
+
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.jsondoc
+import sinty.messaging
+import sinty.streams
+import sinty.values
+import sit
+import std.text as strings
+
+struct groupMemberData {
+    channel String
+    conversation String
+    name String
+}
+
+struct GroupMember implements cells.Handle<GroupMember> {
+    cell cells.Cell<groupMemberData>
+
+    fn Clone(self) GroupMember { GroupMember { cell = self.cell.Clone() } }
+
+    fn Same(self, other GroupMember) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Channel(self) String { cells.Read(self.cell, fn(data groupMemberData) String { strings.Copy(data.channel) }) }
+
+    fn SetChannel(self, value String) void { self.cell.Edit(fn(&data groupMemberData) void capture(value) { data.channel = strings.Copy(value) }) }
+
+    fn Conversation(self) String { cells.Read(self.cell, fn(data groupMemberData) String { strings.Copy(data.conversation) }) }
+
+    fn SetConversation(self, value String) void { self.cell.Edit(fn(&data groupMemberData) void capture(value) { data.conversation = strings.Copy(value) }) }
+
+    fn Name(self) String { cells.Read(self.cell, fn(data groupMemberData) String { strings.Copy(data.name) }) }
+
+    fn SetName(self, value String) void { self.cell.Edit(fn(&data groupMemberData) void capture(value) { data.name = strings.Copy(value) }) }
+
+    fn SameValue(self, channel String, conversation String) bool {
+        return self.Channel() == channel && self.Conversation() == conversation
+    }
+
+    fn ToJson(self) jsondoc.Object {
+        const o = jsondoc.NewObject()
+        o.SetStringMember("channel", self.Channel())
+        o.SetStringMember("conversation", self.Conversation())
+        o.SetStringMember("name", self.Name())
+        return o
+    }
+}
+
+fn NoGroupMember() GroupMember { GroupMember { cell = cells.NullCell<groupMemberData>() } }
+
+fn groupMemberFields() groupMemberData {
+
+    groupMemberData {
+        channel = ""
+        conversation = ""
+        name = ""
+    }
+}
+
+fn freshGroupMember() GroupMember {
+
+    GroupMember { cell = cells.NewCell(groupMemberFields()) }
+}
+
+fn NewGroupMember(channel String, conversation String, name String) GroupMember {
+    const made = freshGroupMember()
+    made.SetChannel(strings.Copy(channel))
+    made.SetConversation(strings.Copy(conversation))
+    made.SetName(strings.Copy(name))
+    made
+}
+
+fn GroupMemberFromJson(o jsondoc.Object) GroupMember {
+    return NewGroupMember(RestStr(o, "channel", ""), RestStr(o, "conversation", ""), RestStr(o, "name", ""))
+}
+
+struct groupData {
+    members cells.List<GroupMember>
+    id String
+    title String
+    hosted bool
+}
+
+struct Group implements cells.Handle<Group> {
+    cell cells.Cell<groupData>
+
+    fn Clone(self) Group { Group { cell = self.cell.Clone() } }
+
+    fn Same(self, other Group) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Members(self) cells.List<GroupMember> { cells.Read(self.cell, fn(data groupData) cells.List<GroupMember> { data.members.Clone() }) }
+
+    fn SetMembers(self, value cells.List<GroupMember>) void { self.cell.Edit(fn(&data groupData) void capture(value) { data.members = value.Clone() }) }
+
+    fn IdValue(self) String { cells.Read(self.cell, fn(data groupData) String { strings.Copy(data.id) }) }
+
+    fn SetIdValue(self, value String) void { self.cell.Edit(fn(&data groupData) void capture(value) { data.id = strings.Copy(value) }) }
+
+    fn Title(self) String { cells.Read(self.cell, fn(data groupData) String { strings.Copy(data.title) }) }
+
+    fn SetTitle(self, value String) void { self.cell.Edit(fn(&data groupData) void capture(value) { data.title = strings.Copy(value) }) }
+
+    fn Hosted(self) bool { cells.Read(self.cell, fn(data groupData) bool { data.hosted }) }
+
+    fn SetHosted(self, value bool) void { self.cell.Edit(fn(&data groupData) void capture(value) { data.hosted = value }) }
+
+    fn Member(self, channel String, conversation String) GroupMember {
+        for m in self.Members().Items() {
+            if m.SameValue(channel, conversation) return m.Clone()
+        }
+        return NoGroupMember()
+    }
+}
+
+fn NoGroup() Group { Group { cell = cells.NullCell<groupData>() } }
+
+fn groupFields() groupData {
+
+    groupData {
+        members = cells.Handles<GroupMember>()
+        id = ""
+        title = ""
+        hosted = true
+    }
+}
+
+fn freshGroup() Group {
+
+    Group { cell = cells.NewCell(groupFields()) }
+}
+
+fn NewGroup() Group {
+    const made = freshGroup()
+    made
+}
+
+struct groupsProviderData {
+    engine weakEngine
+    channel GroupsChannel
+}
+
+struct GroupsProvider implements cells.Handle<GroupsProvider> {
+    base messaging.Provider
+    cell cells.Cell<groupsProviderData>
+
+    fn Clone(self) GroupsProvider { GroupsProvider { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other GroupsProvider) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Engine(self) Engine { cells.Read(self.cell, fn(data groupsProviderData) Engine { data.engine.Get() }) }
+
+    fn SetEngine(self, value Engine) void { self.cell.Edit(fn(&data groupsProviderData) void capture(value) { data.engine = value.Weak() }) }
+
+    fn Channel(self) GroupsChannel { cells.Read(self.cell, fn(data groupsProviderData) GroupsChannel { data.channel.Clone() }) }
+
+    fn SetChannel(self, value GroupsChannel) void { self.cell.Edit(fn(&data groupsProviderData) void capture(value) { data.channel = value.Clone() }) }
+
+    fn IdValue(self) String {
+        return "groups"
+    }
+
+    fn Name(self) String {
+        return i18n.TrIn("singularity-messages", "Groups")
+    }
+
+    fn IconName(self) String {
+        return "system-users-symbolic"
+    }
+
+    fn Discover(self) Result<cells.List<messaging.Channel>, values.Fault> {
+        if self.Channel().IsNull() {
+            self.SetChannel(NewGroupsChannel(self.Engine()))
+            SetGroupsProviderInstance(self.Channel())
+        }
+        const list = cells.Handles<messaging.Channel>()
+        list.Add(self.Channel().base.Clone())
+        return .Ok(list)
+    }
+}
+
+fn NoGroupsProvider() GroupsProvider { GroupsProvider { base = messaging.NoProvider() cell = cells.NullCell<groupsProviderData>() } }
+
+fn groupsProviderFields() groupsProviderData {
+
+    groupsProviderData {
+        engine = NoEngine().Weak()
+        channel = NoGroupsChannel()
+    }
+}
+
+fn freshGroupsProvider() GroupsProvider {
+    const cell0 = cells.NewCell(groupsProviderFields())
+    GroupsProvider { base = messaging.FreshProvider() cell = cell0 }
+}
+
+/// Gives the provider its name and the way it finds channels.
+fn implementGroupsProvider(provider GroupsProvider) void {
+    const weak = provider.base.Weak()
+    const cell = provider.cell.Clone()
+    provider.base.Implement(provider.IdValue(), provider.Name(), provider.IconName(), fn() Result<cells.List<messaging.Channel>, values.Fault> capture($weak, $cell) {
+        GroupsProvider { base = weak.Get() cell = cell.Clone() }.Discover()
+    })
+}
+
+fn NewGroupsProvider(engine Engine) GroupsProvider {
+    const made = freshGroupsProvider()
+    implementGroupsProvider(made)
+    made.SetEngine(engine.Clone())
+    made
+}
+
+@threadlocal
+var groupsProviderInstanceKept GroupsChannel = NoGroupsChannel()
+
+fn GroupsProviderInstance() GroupsChannel { groupsProviderInstanceKept.With(fn(value GroupsChannel) GroupsChannel { value.Clone() }) }
+
+fn SetGroupsProviderInstance(fresh GroupsChannel) void {
+    groupsProviderInstanceKept.Edit(fn(&value GroupsChannel) void capture(fresh) { value = fresh.Clone() })
+}
+
+struct groupsChannelData {
+    engine weakEngine
+    path String
+    groups cells.Map<String, Group>
+    convs cells.Map<String, messaging.Conversation>
+    logs cells.Map<String, cells.List<messaging.Message>>
+    seen cells.Set<String>
+    saveId u32
+    nearbyHandler u64
+    socketHandler u64
+}
+
+struct GroupsChannel implements cells.Handle<GroupsChannel> {
+    base messaging.Channel
+    cell cells.Cell<groupsChannelData>
+
+    fn Clone(self) GroupsChannel { GroupsChannel { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other GroupsChannel) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Engine(self) Engine { cells.Read(self.cell, fn(data groupsChannelData) Engine { data.engine.Get() }) }
+
+    fn SetEngine(self, value Engine) void { self.cell.Edit(fn(&data groupsChannelData) void capture(value) { data.engine = value.Weak() }) }
+
+    fn Path(self) String { cells.Read(self.cell, fn(data groupsChannelData) String { strings.Copy(data.path) }) }
+
+    fn SetPath(self, value String) void { self.cell.Edit(fn(&data groupsChannelData) void capture(value) { data.path = strings.Copy(value) }) }
+
+    fn Groups(self) cells.Map<String, Group> { cells.Read(self.cell, fn(data groupsChannelData) cells.Map<String, Group> { data.groups.Clone() }) }
+
+    fn SetGroups(self, value cells.Map<String, Group>) void { self.cell.Edit(fn(&data groupsChannelData) void capture(value) { data.groups = value.Clone() }) }
+
+    fn Convs(self) cells.Map<String, messaging.Conversation> { cells.Read(self.cell, fn(data groupsChannelData) cells.Map<String, messaging.Conversation> { data.convs.Clone() }) }
+
+    fn SetConvs(self, value cells.Map<String, messaging.Conversation>) void { self.cell.Edit(fn(&data groupsChannelData) void capture(value) { data.convs = value.Clone() }) }
+
+    fn Logs(self) cells.Map<String, cells.List<messaging.Message>> { cells.Read(self.cell, fn(data groupsChannelData) cells.Map<String, cells.List<messaging.Message>> { data.logs.Clone() }) }
+
+    fn SetLogs(self, value cells.Map<String, cells.List<messaging.Message>>) void { self.cell.Edit(fn(&data groupsChannelData) void capture(value) { data.logs = value.Clone() }) }
+
+    fn Seen(self) cells.Set<String> { cells.Read(self.cell, fn(data groupsChannelData) cells.Set<String> { data.seen.Clone() }) }
+
+    fn SetSeen(self, value cells.Set<String>) void { self.cell.Edit(fn(&data groupsChannelData) void capture(value) { data.seen = value.Clone() }) }
+
+    fn SaveId(self) u32 { cells.Read(self.cell, fn(data groupsChannelData) u32 { data.saveId }) }
+
+    fn SetSaveId(self, value u32) void { self.cell.Edit(fn(&data groupsChannelData) void capture(value) { data.saveId = value }) }
+
+    fn NearbyHandler(self) u64 { cells.Read(self.cell, fn(data groupsChannelData) u64 { data.nearbyHandler }) }
+
+    fn SetNearbyHandler(self, value u64) void { self.cell.Edit(fn(&data groupsChannelData) void capture(value) { data.nearbyHandler = value }) }
+
+    fn SocketHandler(self) u64 { cells.Read(self.cell, fn(data groupsChannelData) u64 { data.socketHandler }) }
+
+    fn SetSocketHandler(self, value u64) void { self.cell.Edit(fn(&data groupsChannelData) void capture(value) { data.socketHandler = value }) }
+
+    fn HookSources(self) void {
+        const nearby = NearbyPeersProviderInstance()
+        if !nearby.IsNull() && self.NearbyHandler() == 0 {
+            const owner = self.Clone()
+            self.SetNearbyHandler(nearby.OnGroupMessage(fn(person String, group String, gtitle String, author String, text String, messageId String) void capture($owner) {
+                owner.FromNearby(person, group, gtitle, author, text, messageId)
+            }))
+        }
+        const socket = SocketProviderInstance()
+        if !socket.IsNull() && self.SocketHandler() == 0 {
+            const owner = self.Clone()
+            const socket2 = socket.Clone()
+            self.SetSocketHandler(socket.OnGroupMessage(fn(bot String, group String, text String) void capture($owner, $socket2) {
+                owner.FromMember(group, GroupsChannelSocket(), bot, socket2.TitleOf(bot), text, values.NewUuid())
+            }))
+        }
+    }
+
+    fn Create(self, groupTitle String, members cells.List<GroupMember>) Group {
+        const g = NewGroup()
+        g.SetIdValue(values.NewUuid())
+        g.SetTitle(cells.Strip(groupTitle) if cells.Strip(groupTitle) != "" else i18n.TrIn("singularity-messages", "New Group"))
+        g.SetHosted(true)
+        for m in members.Items() {
+            g.Members().Add(m.Clone())
+        }
+        self.AddGroup(g)
+        self.PostSystem(g, i18n.Fill1(i18n.TrIn("singularity-messages", "%s created the group"), GroupsChannelSelfName()))
+        self.QueueSave()
+        self.base.EmitConversationsChanged()
+        return g
+    }
+
+    fn AddGroup(self, g Group) void {
+        self.Groups().Set(g.IdValue(), g.Clone())
+        var c = values.ValueOr<messaging.Conversation>(self.Convs().Get(g.IdValue()), messaging.NoConversation())
+        if c.IsNull() {
+            c = messaging.NewConversation()
+            c.SetIdValue(g.IdValue())
+            c.SetKind(messaging.ConversationKind.Group)
+            self.Convs().Set(g.IdValue(), c.Clone())
+            self.Logs().Set(g.IdValue(), cells.Handles<messaging.Message>())
+        }
+        c.SetTitle(g.Title())
+    }
+
+    fn PostSystem(self, g Group, text String) void {
+        const m = messaging.NewMessage()
+        m.SetIdValue(values.NewUuid())
+        m.SetConversation(g.IdValue())
+        m.SetText(strings.Copy(text))
+        m.SetSystem(true)
+        m.SetTime(values.RealMicros() / 1000000)
+        self.Append(values.ValueOr<messaging.Conversation>(self.Convs().Get(g.IdValue()), messaging.NoConversation()), m)
+    }
+
+    fn FromNearby(self, person String, group String, groupTitle String, author String, text String, messageId String) void {
+        var g = values.ValueOr<Group>(self.Groups().Get(group), NoGroup())
+        if g.IsNull() {
+            g = NewGroup()
+            g.SetIdValue(strings.Copy(group))
+            g.SetTitle(strings.Copy(groupTitle) if groupTitle != "" else i18n.TrIn("singularity-messages", "Group"))
+            g.SetHosted(false)
+            g.Members().Add(NewGroupMember(GroupsChannelNearby(), person, NearbyPeersProviderInstance().TitleOf(person) if !NearbyPeersProviderInstance().IsNull() else strings.Copy(author)))
+            self.AddGroup(g)
+            self.QueueSave()
+            self.base.EmitConversationsChanged()
+        }
+        if g.Member(GroupsChannelNearby(), person).IsNull() return
+        const shown = NearbyPeersProviderInstance().TitleOf(person) if g.Hosted() && !NearbyPeersProviderInstance().IsNull() else strings.Copy(author)
+        if !g.Hosted() && groupTitle != "" && groupTitle != g.Title() {
+            g.SetTitle(strings.Copy(groupTitle))
+            values.ValueOr<messaging.Conversation>(self.Convs().Get(g.IdValue()), messaging.NoConversation()).SetTitle(strings.Copy(groupTitle))
+        }
+        self.FromMember(group, GroupsChannelNearby(), person, shown, text, messageId)
+    }
+
+    fn FromMember(self, group String, channelId String, conversation String, author String, text String, messageId String) void {
+        const g = values.ValueOr<Group>(self.Groups().Get(group), NoGroup())
+        if g.IsNull() || g.Member(channelId, conversation).IsNull() return
+        if !self.Seen().Add(strings.Copy(messageId)) return
+        const c = values.ValueOr<messaging.Conversation>(self.Convs().Get(g.IdValue()), messaging.NoConversation())
+        const m = messaging.NewMessage()
+        m.SetIdValue(strings.Copy(messageId))
+        m.SetConversation(g.IdValue())
+        m.SetAuthorId(channelId + "/" + conversation)
+        m.SetAuthorName(strings.Copy(author))
+        m.SetText(strings.Copy(text))
+        m.SetTime(values.RealMicros() / 1000000)
+        c.SetUnread(c.Unread() + 1)
+        self.Append(c, m)
+        const batch = cells.Handles<messaging.Message>()
+        batch.Add(m.Clone())
+        self.base.EmitIncoming(g.IdValue(), batch)
+        self.base.EmitConversationsChanged()
+        if g.Hosted() {
+            self.FanOut(g, author, text, messageId, channelId, conversation)
+        }
+    }
+
+    fn OnReceived(self, ch messaging.Channel, conversation String, m messaging.Message) void {
+        if ch.IdValue() == GroupsChannelNearby() || ch.IdValue() == GroupsChannelSocket() || ch.IdValue() == self.base.IdValue() return
+        if m.Outgoing() || m.System() return
+        for g in self.Groups().Values().Items() {
+            if !g.Hosted() || g.Member(ch.IdValue(), conversation).IsNull() continue
+            const author = m.AuthorName() if m.AuthorName() != "" else g.Member(ch.IdValue(), conversation).Name()
+            self.FromMember(g.IdValue(), ch.IdValue(), conversation, author, m.Text(), ch.IdValue() + "/" + conversation + "/" + m.IdValue())
+        }
+    }
+
+    fn FanOut(self, g Group, author String, text String, messageId String, skipChannel String, skipConversation String) void {
+        for member in g.Members().Items() {
+            if member.SameValue(skipChannel, skipConversation) continue
+            const owner = self.Clone()
+            const g2 = g.Clone()
+            const member2 = member.Clone()
+            const author2 = strings.Copy(author)
+            const text2 = strings.Copy(text)
+            const messageId2 = strings.Copy(messageId)
+            fibers.Start(fn() void capture($owner, $g2, $member2, $author2, $text2, $messageId2) {
+                owner.Deliver(g2, member2, author2, text2, messageId2)
+            })
+        }
+    }
+
+    fn Deliver(self, g Group, member GroupMember, author String, text String, messageId String) void {
+        var failure Option<values.Fault> = .None
+        while true {
+            if member.Channel() == GroupsChannelNearby() {
+                const nearby = NearbyPeersProviderInstance()
+                if !nearby.IsNull() {
+                    const done = nearby.SendGroup(member.Conversation(), g.IdValue(), g.Title(), author, text, messageId) else fault {
+                        failure = .Some(fault)
+                        break
+                    }
+                    discard done
+                }
+                return
+            }
+            if member.Channel() == GroupsChannelSocket() {
+                const socket = SocketProviderInstance()
+                if !socket.IsNull() {
+                    socket.DeliverGroup(member.Conversation(), g.IdValue(), g.Title(), author, text, messageId)
+                }
+                return
+            }
+            const ch = self.Engine().Channel(member.Channel())
+            if ch.IsNull() return
+            const body = strings.Copy(text) if author == GroupsChannelSelfName() else author + ": " + text
+            self.Engine().Send(ch, member.Conversation(), body, .None)
+            break
+        }
+        match failure {
+            Some(e): {
+                self.Problem(g, i18n.Fill2(i18n.TrIn("singularity-messages", "Not delivered to %s: %s"), member.Name(), e.Message))
+            }
+            None: {}
+        }
+    }
+
+    fn Problem(self, g Group, text String) void {
+        values.Warn("Groups: " + text)
+    }
+
+    fn Load(self) void {
+        var text Option<String> = .None
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = values.ReadFile(self.Path()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            text = .Some(got.Text())
+            if !true return
+            const parser = jsondoc.NewParser()
+            const got2 = parser.LoadFromData(cells.OrEmpty(text)) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const root = parser.GetRoot().GetObject()
+            for n in RestArr(root, "groups").GetElements().Items() {
+                const o = n.GetObject()
+                const g = NewGroup()
+                g.SetIdValue(RestStr(o, "id", ""))
+                if g.IdValue() == "" continue
+                g.SetTitle(RestStr(o, "title", ""))
+                g.SetHosted(o.GetBooleanMember("hosted") if o.HasMember("hosted") else true)
+                for mn in RestArr(o, "members").GetElements().Items() {
+                    g.Members().Add(GroupMemberFromJson(mn.GetObject()))
+                }
+                self.AddGroup(g)
+                const c = values.ValueOr<messaging.Conversation>(self.Convs().Get(g.IdValue()), messaging.NoConversation())
+                const conv = RestObj(o, "conversation")
+                if !conv.IsNull() {
+                    c.SetUnread(values.IntOfI64(RestNum(conv, "unread", 0)))
+                    c.SetActivity(RestNum(conv, "activity", 0))
+                    c.SetLastPreview(RestStr(conv, "last_preview", ""))
+                    c.SetLastAuthor(RestStr(conv, "last_author", ""))
+                }
+                for mn2 in RestArr(o, "messages").GetElements().Items() {
+                    const m = messaging.MessageFromJson(mn2.GetObject())
+                    values.ValueOr<cells.List<messaging.Message>>(self.Logs().Get(g.IdValue()), cells.NullList<messaging.Message>()).Add(m.Clone())
+                    discard self.Seen().Add(m.IdValue())
+                }
+            }
+            break
+        }
+    }
+
+    fn QueueSave(self) void {
+        if self.SaveId() != 0 return
+        const owner = self.Clone()
+        self.SetSaveId(sit.AddTimeout(0, 400, fn() bool capture($owner) {
+            owner.SetSaveId(0)
+            owner.Save()
+            return false
+        }))
+    }
+
+    fn Save(self) void {
+        const arr = jsondoc.NewArray()
+        for g in self.Groups().Values().Items() {
+            const o = jsondoc.NewObject()
+            o.SetStringMember("id", g.IdValue())
+            o.SetStringMember("title", g.Title())
+            o.SetBooleanMember("hosted", g.Hosted())
+            const members = jsondoc.NewArray()
+            for m in g.Members().Items() {
+                members.AddObjectElement(m.ToJson())
+            }
+            o.SetArrayMember("members", members)
+            const c = values.ValueOr<messaging.Conversation>(self.Convs().Get(g.IdValue()), messaging.NoConversation())
+            const conv = jsondoc.NewObject()
+            conv.SetIntMember("unread", i64.From(c.Unread()))
+            conv.SetIntMember("activity", c.Activity())
+            conv.SetStringMember("last_preview", c.LastPreview())
+            conv.SetStringMember("last_author", c.LastAuthor())
+            o.SetObjectMember("conversation", conv)
+            const ma = jsondoc.NewArray()
+            for m2 in values.ValueOr<cells.List<messaging.Message>>(self.Logs().Get(g.IdValue()), cells.NullList<messaging.Message>()).Items() {
+                ma.AddObjectElement(m2.ToJson())
+            }
+            o.SetArrayMember("messages", ma)
+            arr.AddObjectElement(o)
+        }
+        const root = jsondoc.NewObject()
+        root.SetArrayMember("groups", arr)
+        StoreWriteJson(self.Path(), root)
+    }
+
+    fn Append(self, c messaging.Conversation, m messaging.Message) void {
+        const log = values.ValueOr<cells.List<messaging.Message>>(self.Logs().Get(c.IdValue()), cells.NullList<messaging.Message>())
+        log.Add(m.Clone())
+        while log.Size() > GroupsChannelKeep() {
+            discard log.RemoveAt(0)
+        }
+        c.SetActivity(m.Time())
+        c.SetLastPreview(m.Preview())
+        c.SetLastAuthor("" if m.System() else (i18n.TrIn("singularity-messages", "You") if m.Outgoing() else m.AuthorName()))
+        self.QueueSave()
+    }
+
+    fn AllGroups(self) cells.List<Group> {
+        const list = cells.Handles<Group>()
+        for g in self.Groups().Values().Items() {
+            list.Add(g.Clone())
+        }
+        return list
+    }
+
+    fn Conversations(self, cancel streams.Cancellable) Result<cells.List<messaging.Conversation>, values.Fault> {
+        const list = cells.Handles<messaging.Conversation>()
+        for c in self.Convs().Values().Items() {
+            list.Add(c.Clone())
+        }
+        return .Ok(list)
+    }
+
+    fn Messages(self, conversation String, after Option<String>, limit i32, cancel streams.Cancellable) Result<cells.List<messaging.Message>, values.Fault> {
+        const list = cells.Handles<messaging.Message>()
+        const log = values.ValueOr<cells.List<messaging.Message>>(self.Logs().Get(conversation), cells.NullList<messaging.Message>())
+        if log.IsNull() return .Ok(list)
+        var take = after.IsNone() || cells.IsText(after, "")
+        for m in log.Items() {
+            if take {
+                list.Add(m.Clone())
+            } else {
+                if cells.IsText(after, m.IdValue()) {
+                    take = true
+                }
+            }
+        }
+        if list.Size() > limit return .Ok(list.Slice(list.Size() - limit, list.Size()))
+        return .Ok(list)
+    }
+
+    fn Send(self, conversation String, text String, replyTo Option<String>, cancel streams.Cancellable) Result<messaging.Message, values.Fault> {
+        const g = values.ValueOr<Group>(self.Groups().Get(conversation), NoGroup())
+        if g.IsNull() {
+            return .Err(values.NewFault("Singularity.Messaging.MessagingError.NOT_FOUND", i18n.TrIn("singularity-messages", "This group is not known")))
+        }
+        const m = messaging.NewMessage()
+        m.SetIdValue(values.NewUuid())
+        m.SetConversation(strings.Copy(conversation))
+        m.SetAuthorId("me")
+        m.SetText(strings.Copy(text))
+        m.SetOutgoing(true)
+        m.SetTime(values.RealMicros() / 1000000)
+        discard self.Seen().Add(m.IdValue())
+        self.Append(values.ValueOr<messaging.Conversation>(self.Convs().Get(conversation), messaging.NoConversation()), m)
+        self.FanOut(g, GroupsChannelSelfName(), text, m.IdValue(), "", "")
+        return .Ok(m)
+    }
+
+    fn MarkRead(self, conversation String, message String, cancel streams.Cancellable) Result<bool, values.Fault> {
+        const c = values.ValueOr<messaging.Conversation>(self.Convs().Get(conversation), messaging.NoConversation())
+        if !c.IsNull() && c.Unread() != 0 {
+            c.SetUnread(0)
+            self.QueueSave()
+        }
+        .Ok(true)
+    }
+
+    fn Close(self) void {
+        if self.SaveId() != 0 {
+            discard sit.RemoveSource(self.SaveId())
+            self.SetSaveId(0)
+            self.Save()
+        }
+    }
+}
+
+fn NoGroupsChannel() GroupsChannel { GroupsChannel { base = messaging.NoChannel() cell = cells.NullCell<groupsChannelData>() } }
+
+fn groupsChannelFields() groupsChannelData {
+
+    groupsChannelData {
+        engine = NoEngine().Weak()
+        path = ""
+        groups = cells.TextMap<Group>(fn(value Group) Group { value.Clone() })
+        convs = cells.TextMap<messaging.Conversation>(fn(value messaging.Conversation) messaging.Conversation { value.Clone() })
+        logs = cells.TextMap<cells.List<messaging.Message>>(fn(value cells.List<messaging.Message>) cells.List<messaging.Message> { value.Clone() })
+        seen = cells.TextSet()
+        saveId = 0
+        nearbyHandler = 0
+        socketHandler = 0
+    }
+}
+
+fn freshGroupsChannel() GroupsChannel {
+    const cell0 = cells.NewCell(groupsChannelFields())
+    GroupsChannel { base = messaging.FreshChannel() cell = cell0 }
+}
+
+struct weakGroupsChannel {
+    base messaging.WeakChannel
+    cell cells.Cell<groupsChannelData>
+
+    fn Clone(self) weakGroupsChannel { weakGroupsChannel { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Get(self) GroupsChannel { GroupsChannel { base = self.base.Get() cell = self.cell.Clone() } }
+}
+
+fn weakGroupsChannelOf(channel GroupsChannel) weakGroupsChannel { weakGroupsChannel { base = channel.base.Weak() cell = channel.cell.Clone() } }
+
+/// Gives the channel its own operations, which do not keep it alive.
+fn implementGroupsChannel(channel GroupsChannel) void {
+    const owner = weakGroupsChannelOf(channel)
+    const owner2 = weakGroupsChannelOf(channel)
+    const owner3 = weakGroupsChannelOf(channel)
+    var actions = messaging.NewChannelActions(
+        fn(cancel streams.Cancellable) Result<cells.List<messaging.Conversation>, values.Fault> capture($owner) { owner.Get().Conversations(cancel) },
+        fn(conversation String, after Option<String>, limit i32, cancel streams.Cancellable) Result<cells.List<messaging.Message>, values.Fault> capture($owner2) { owner2.Get().Messages(conversation, after, limit, cancel) },
+        fn(conversation String, text String, replyTo Option<String>, cancel streams.Cancellable) Result<messaging.Message, values.Fault> capture($owner3) { owner3.Get().Send(conversation, text, replyTo, cancel) }
+    )
+    const owner4 = weakGroupsChannelOf(channel)
+    actions.MarkRead = .Some(fn(conversation String, message String, cancel streams.Cancellable) Result<bool, values.Fault> capture($owner4) { owner4.Get().MarkRead(conversation, message, cancel) })
+    const owner5 = weakGroupsChannelOf(channel)
+    actions.Close = .Some(fn() void capture($owner5) { owner5.Get().Close() })
+    channel.base.Implement($actions)
+}
+
+fn NewGroupsChannel(engine Engine) GroupsChannel {
+    const made = freshGroupsChannel()
+    implementGroupsChannel(made)
+    made.base.SetIdValue("groups:local")
+    made.base.SetProviderId("groups")
+    made.SetEngine(engine.Clone())
+    made.base.SetTitle(i18n.TrIn("singularity-messages", "Groups"))
+    made.base.SetIconName("system-users-symbolic")
+    made.base.SetSelfId("me")
+    made.base.SetFeatures(0)
+    made.base.SetRealtime(messaging.Realtime.Push)
+    made.base.SetPollSeconds(300)
+    made.SetPath(values.JoinPath([values.UserDataDirectory(), "singularity", "messages", "groups.json"]))
+    made.Load()
+    const owner = made.Clone()
+    discard engine.OnReceived(fn(value1 messaging.Channel, value2 String, value3 messaging.Message) void capture($owner) { discard owner.OnReceived(value1, value2, value3) })
+    made.HookSources()
+    const owner2 = made.Clone()
+    discard engine.OnChannelsChanged(fn() void capture($owner2) { discard owner2.HookSources() })
+    made
+}
+
+fn GroupsChannelNearby() String { "nearby:local" }
+
+fn GroupsChannelSocket() String { "socket:local" }
+
+fn GroupsChannelKeep() i32 { 1000 }
+
+fn GroupsChannelSelfName() String {
+    var name = values.RealName()
+    if name == "" || name == "Unknown" {
+        name = values.UserName()
+    }
+    return name
+}

@@ -1,0 +1,543 @@
+package main
+
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.messaging
+import sinty.services
+import sinty.platform
+import sinty.streams
+import sinty.values
+import std.text as strings
+
+struct modemClientSmsAdded {
+    modem String
+    path String
+    received bool
+}
+
+struct modemClientSmsDeleted {
+    modem String
+    path String
+}
+
+struct modemClientData {
+    bus appcore.BusLink
+    modems cells.List<String>
+    labels cells.Map<String, String>
+    started bool
+    changedEvent cells.Signal<bool>
+    smsAddedEvent cells.Signal<modemClientSmsAdded>
+    smsDeletedEvent cells.Signal<modemClientSmsDeleted>
+}
+
+struct ModemClient implements cells.Handle<ModemClient> {
+    cell cells.Cell<modemClientData>
+
+    fn Clone(self) ModemClient { ModemClient { cell = self.cell.Clone() } }
+
+    fn Same(self, other ModemClient) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Bus(self) appcore.BusLink { cells.Read(self.cell, fn(data modemClientData) appcore.BusLink { data.bus.Clone() }) }
+
+    fn SetBus(self, value appcore.BusLink) void { self.cell.Edit(fn(&data modemClientData) void capture(value) { data.bus = value.Clone() }) }
+
+    fn Modems(self) cells.List<String> { cells.Read(self.cell, fn(data modemClientData) cells.List<String> { data.modems.Clone() }) }
+
+    fn SetModems(self, value cells.List<String>) void { self.cell.Edit(fn(&data modemClientData) void capture(value) { data.modems = value.Clone() }) }
+
+    fn Labels(self) cells.Map<String, String> { cells.Read(self.cell, fn(data modemClientData) cells.Map<String, String> { data.labels.Clone() }) }
+
+    fn SetLabels(self, value cells.Map<String, String>) void { self.cell.Edit(fn(&data modemClientData) void capture(value) { data.labels = value.Clone() }) }
+
+    fn Started(self) bool { cells.Read(self.cell, fn(data modemClientData) bool { data.started }) }
+
+    fn SetStarted(self, value bool) void { self.cell.Edit(fn(&data modemClientData) void capture(value) { data.started = value }) }
+
+    fn OnChanged(self, $handler fn() void) u64 { cells.Read(self.cell, fn(data modemClientData) cells.Signal<bool> { data.changedEvent.Clone() }).Connect(fn(_value bool) void capture($handler) { handler() }) }
+
+    fn EmitChanged(self) void { cells.Read(self.cell, fn(data modemClientData) cells.Signal<bool> { data.changedEvent.Clone() }).Emit(true) }
+
+    fn ForgetChanged(self, id u64) void { cells.Read(self.cell, fn(data modemClientData) cells.Signal<bool> { data.changedEvent.Clone() }).Disconnect(id) }
+
+    fn OnSmsAdded(self, $handler fn(String, String, bool) void) u64 { cells.Read(self.cell, fn(data modemClientData) cells.Signal<modemClientSmsAdded> { data.smsAddedEvent.Clone() }).Connect(fn(value modemClientSmsAdded) void capture($handler) { handler(value.modem, value.path, value.received) }) }
+
+    fn EmitSmsAdded(self, modem String, path String, received bool) void { cells.Read(self.cell, fn(data modemClientData) cells.Signal<modemClientSmsAdded> { data.smsAddedEvent.Clone() }).Emit(modemClientSmsAdded { modem = strings.Copy(modem) path = strings.Copy(path) received = received }) }
+
+    fn ForgetSmsAdded(self, id u64) void { cells.Read(self.cell, fn(data modemClientData) cells.Signal<modemClientSmsAdded> { data.smsAddedEvent.Clone() }).Disconnect(id) }
+
+    fn OnSmsDeleted(self, $handler fn(String, String) void) u64 { cells.Read(self.cell, fn(data modemClientData) cells.Signal<modemClientSmsDeleted> { data.smsDeletedEvent.Clone() }).Connect(fn(value modemClientSmsDeleted) void capture($handler) { handler(value.modem, value.path) }) }
+
+    fn EmitSmsDeleted(self, modem String, path String) void { cells.Read(self.cell, fn(data modemClientData) cells.Signal<modemClientSmsDeleted> { data.smsDeletedEvent.Clone() }).Emit(modemClientSmsDeleted { modem = strings.Copy(modem) path = strings.Copy(path) }) }
+
+    fn ForgetSmsDeleted(self, id u64) void { cells.Read(self.cell, fn(data modemClientData) cells.Signal<modemClientSmsDeleted> { data.smsDeletedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data modemClientData) cells.Signal<bool> { data.changedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data modemClientData) cells.Signal<modemClientSmsAdded> { data.smsAddedEvent.Clone() }).Disconnect(id)
+        cells.Read(self.cell, fn(data modemClientData) cells.Signal<modemClientSmsDeleted> { data.smsDeletedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn Start(self) void {
+        if self.Started() return
+        self.SetStarted(true)
+        const bus = appcore.SystemLink() else { return }
+        self.SetBus(bus)
+        const owner = self.Clone()
+        discard bus.Subscribe(ModemClientName(), "org.freedesktop.DBus.ObjectManager", "", ModemClientRoot(),
+            fn(_path String, _iface String, _member String, _args appcore.Variant) void capture($owner) {
+                const again = owner.Clone()
+                fibers.Start(fn() void capture($again) { again.Refresh() })
+            })
+        const owner2 = self.Clone()
+        discard bus.Subscribe(ModemClientName(), ModemClientMessaging(), "", "",
+            fn(path String, _iface String, member String, args appcore.Variant) void capture($owner2) { owner2.OnMessaging(path, member, args) })
+        self.Refresh()
+    }
+
+    fn OnMessaging(self, path String, member String, args appcore.Variant) void {
+        if member == "Added" { self.EmitSmsAdded(path, args.GetChildValue(0).GetString(), args.GetChildValue(1).GetBoolean()) }
+        if member == "Deleted" { self.EmitSmsDeleted(path, args.GetChildValue(0).GetString()) }
+    }
+
+    fn Refresh(self) void {
+        if self.Bus().IsNull() return
+        const reply = self.Bus().Call(ModemClientName(), ModemClientRoot(), "org.freedesktop.DBus.ObjectManager", "GetManagedObjects",
+            appcore.NoVariant(), "(a{oa{sa{sv}}})", 25000) else {
+            if self.Modems().Size() > 0 {
+                self.Modems().Clear()
+                self.EmitChanged()
+            }
+            return
+        }
+        const found = cells.Texts()
+        const objects = reply.GetChildValue(0)
+        for index in range(0, objects.NChildren()) {
+            const entry = objects.GetChildValue(index)
+            const path = entry.GetChildValue(0).GetString()
+            const ifaces = entry.GetChildValue(1)
+            if ifaces.LookupValue(ModemClientMessaging(), "").IsNull() continue
+            found.Add(strings.Copy(path))
+            self.Labels().Set(strings.Copy(path), ModemClientLabelOf(ifaces.LookupValue(ModemClientModem(), "")))
+        }
+        found.Sort(strings.Compare)
+        var same = found.Size() == self.Modems().Size()
+        for path in self.Modems().Items() {
+            if !found.Contains(path) { same = false }
+        }
+        if same return
+        self.SetModems(found.Clone())
+        self.EmitChanged()
+    }
+
+    fn Call(self, path String, iface String, method String, args appcore.Variant, replyType String) Result<appcore.Variant, values.Fault> {
+        if self.Bus().IsNull() {
+            return .Err(values.NewFault("Singularity.Messaging.MessagingError.NOT_SUPPORTED", i18n.TrIn("singularity-messages", "No modem")))
+        }
+        const reply = self.Bus().Call(ModemClientName(), path, iface, method, args, replyType, 60000) else problem {
+            const kind = if services.ModemSettingsPage(problem.Message) != "" { "NETWORK" } else { "PROTOCOL" }
+            return .Err(values.NewFault("Singularity.Messaging.MessagingError." + kind, services.ModemErrorText(problem.Message)))
+        }
+        .Ok(reply)
+    }
+
+    fn PropsOf(self, path String, iface String) Result<appcore.Variant, values.Fault> {
+        const got = self.Call(path, "org.freedesktop.DBus.Properties", "GetAll", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(iface)])), "(a{sv})") else fault { return .Err(fault) }
+        const reply = got.Clone()
+        return .Ok(reply.GetChildValue(0))
+    }
+}
+
+fn NoModemClient() ModemClient { ModemClient { cell = cells.NullCell<modemClientData>() } }
+
+fn modemClientFields() modemClientData {
+
+    modemClientData {
+        bus = appcore.NoBusLink()
+        modems = cells.Texts()
+        labels = cells.TextTable()
+        started = false
+        changedEvent = cells.NewSignal<bool>()
+        smsAddedEvent = cells.NewSignal<modemClientSmsAdded>()
+        smsDeletedEvent = cells.NewSignal<modemClientSmsDeleted>()
+    }
+}
+
+fn freshModemClient() ModemClient {
+
+    ModemClient { cell = cells.NewCell(modemClientFields()) }
+}
+
+fn NewModemClient() ModemClient {
+    const made = freshModemClient()
+    made
+}
+
+fn ModemClientName() String { "org.freedesktop.ModemManager1" }
+
+fn ModemClientRoot() String { "/org/freedesktop/ModemManager1" }
+
+fn ModemClientModem() String { "org.freedesktop.ModemManager1.Modem" }
+
+fn ModemClientMessaging() String { "org.freedesktop.ModemManager1.Modem.Messaging" }
+
+fn ModemClientSms() String { "org.freedesktop.ModemManager1.Sms" }
+
+@threadlocal
+var modemClientInstanceKept ModemClient = NoModemClient()
+
+fn ModemClientInstance() ModemClient { modemClientInstanceKept.With(fn(value ModemClient) ModemClient { value.Clone() }) }
+
+fn SetModemClientInstance(fresh ModemClient) void {
+    modemClientInstanceKept.Edit(fn(&value ModemClient) void capture(fresh) { value = fresh.Clone() })
+}
+
+fn ModemClientGetDefault() ModemClient {
+    if ModemClientInstance().IsNull() {
+        SetModemClientInstance(NewModemClient())
+    }
+    return ModemClientInstance()
+}
+
+fn ModemClientLabelOf(props appcore.Variant) String {
+    if !props.IsNull() {
+        const numbers = props.LookupValue("OwnNumbers", "as")
+        if !numbers.IsNull() && numbers.NChildren() > 0 && numbers.GetChildValue(0).GetString() != "" return numbers.GetChildValue(0).GetString()
+        const model = props.LookupValue("Model", "s")
+        if !model.IsNull() && cells.Strip(model.GetString()) != "" return cells.Strip(model.GetString())
+    }
+    return i18n.TrIn("singularity-messages", "SIM")
+}
+
+struct modemSmsChannelData {
+    modem String
+    cache cells.Map<String, messaging.Message>
+    firstSeen cells.Map<String, i64>
+    seen platform.KeyFile
+    seenPath String
+    loaded bool
+}
+
+struct ModemSmsChannel implements cells.Handle<ModemSmsChannel> {
+    base messaging.Channel
+    cell cells.Cell<modemSmsChannelData>
+
+    fn Clone(self) ModemSmsChannel { ModemSmsChannel { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other ModemSmsChannel) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Modem(self) String { cells.Read(self.cell, fn(data modemSmsChannelData) String { strings.Copy(data.modem) }) }
+
+    fn SetModem(self, value String) void { self.cell.Edit(fn(&data modemSmsChannelData) void capture(value) { data.modem = strings.Copy(value) }) }
+
+    fn Cache(self) cells.Map<String, messaging.Message> { cells.Read(self.cell, fn(data modemSmsChannelData) cells.Map<String, messaging.Message> { data.cache.Clone() }) }
+
+    fn SetCache(self, value cells.Map<String, messaging.Message>) void { self.cell.Edit(fn(&data modemSmsChannelData) void capture(value) { data.cache = value.Clone() }) }
+
+    fn FirstSeen(self) cells.Map<String, i64> { cells.Read(self.cell, fn(data modemSmsChannelData) cells.Map<String, i64> { data.firstSeen.Clone() }) }
+
+    fn SetFirstSeen(self, value cells.Map<String, i64>) void { self.cell.Edit(fn(&data modemSmsChannelData) void capture(value) { data.firstSeen = value.Clone() }) }
+
+    fn Seen(self) platform.KeyFile { cells.Read(self.cell, fn(data modemSmsChannelData) platform.KeyFile { data.seen.Clone() }) }
+
+    fn SetSeen(self, value platform.KeyFile) void { self.cell.Edit(fn(&data modemSmsChannelData) void capture(value) { data.seen = value.Clone() }) }
+
+    fn SeenPath(self) String { cells.Read(self.cell, fn(data modemSmsChannelData) String { strings.Copy(data.seenPath) }) }
+
+    fn SetSeenPath(self, value String) void { self.cell.Edit(fn(&data modemSmsChannelData) void capture(value) { data.seenPath = strings.Copy(value) }) }
+
+    fn Loaded(self) bool { cells.Read(self.cell, fn(data modemSmsChannelData) bool { data.loaded }) }
+
+    fn SetLoaded(self, value bool) void { self.cell.Edit(fn(&data modemSmsChannelData) void capture(value) { data.loaded = value }) }
+
+    fn OnAdded(self, m String, path String, received bool) void {
+        if m != self.Modem() return
+        const owner = self.Clone()
+        const path2 = strings.Copy(path)
+        fibers.Start(fn() void capture($owner, $path2, received) {
+            const outcome = owner.LoadOne(path2)
+            const msg = outcome.Clone()
+            if msg.IsNull() return
+            if received && !msg.Outgoing() {
+                const batch = cells.Handles<messaging.Message>()
+                batch.Add(msg.Clone())
+                owner.base.EmitIncoming(msg.Conversation(), batch)
+            }
+            owner.base.EmitConversationsChanged()
+        })
+    }
+
+    fn LoadOne(self, path String) messaging.Message {
+        var props = appcore.NoVariant()
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = ModemClientGetDefault().PropsOf(path, ModemClientSms()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            props = got.Clone()
+            break
+        }
+        match failure {
+            Some(e): {
+                return messaging.NoMessage()
+            }
+            None: {}
+        }
+        const stateValue = props.LookupValue("State", "u")
+        const pdu = props.LookupValue("PduType", "u")
+        const number = props.LookupValue("Number", "s")
+        const text = props.LookupValue("Text", "s")
+        const stamp = props.LookupValue("Timestamp", "s")
+        if number.IsNull() || number.GetString() == "" return messaging.NoMessage()
+        const st u32 = stateValue.GetUint32() if !stateValue.IsNull() else 0
+        if st != ModemSmsChannelStateReceived() && st != ModemSmsChannelStateSent() && st != ModemSmsChannelStateSending() return messaging.NoMessage()
+        const m = messaging.NewMessage()
+        m.SetIdValue(strings.Copy(path))
+        m.SetConversation(ModemSmsChannelNormalize(number.GetString()))
+        m.SetText(text.GetString() if !text.IsNull() else "")
+        m.SetOutgoing(!pdu.IsNull() && pdu.GetUint32() == ModemSmsChannelPduSubmit())
+        m.SetAuthorId("me" if m.Outgoing() else m.Conversation())
+        m.SetAuthorName("" if m.Outgoing() else number.GetString())
+        m.SetTime(self.TimeOf(path, stamp.GetString() if !stamp.IsNull() else ""))
+        self.Cache().Set(strings.Copy(path), m.Clone())
+        return m
+    }
+
+    fn TimeOf(self, path String, stamp String) i64 {
+        if stamp != "" {
+            const dt = platform.DateTimeFromIso8601(stamp, platform.TimeZoneLocal())
+            if !dt.IsNull() return dt.ToUnix()
+        }
+        if !self.FirstSeen().Has(path) {
+            self.FirstSeen().Set(strings.Copy(path), values.RealMicros() / 1000000)
+        }
+        return values.ValueOr<i64>(self.FirstSeen().Get(path), 0)
+    }
+
+    fn LoadAll(self) Result<bool, values.Fault> {
+        const got = ModemClientGetDefault().Call(self.Modem(), ModemClientMessaging(), "List", appcore.NoVariant(), "(ao)") else fault { return .Err(fault) }
+        const reply = got.Clone()
+        const keep = cells.TextSet()
+        const paths = reply.GetChildValue(0)
+        for index in range(0, paths.NChildren()) {
+            const path = paths.GetChildValue(index).GetString()
+            discard keep.Add(strings.Copy(path))
+            if !self.Cache().Has(path) { discard self.LoadOne(path) }
+        }
+        for path in self.Cache().Keys().Copy().Items() {
+            if !keep.Has(path) {
+                discard self.Cache().Unset(path)
+            }
+        }
+        self.SetLoaded(true)
+        .Ok(true)
+    }
+
+    fn ReadUntil(self, number String) i64 {
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = self.Seen().GetInt64("read", number) else fault {
+                failure = .Some(fault)
+                break
+            }
+            return got
+        }
+        match failure {
+            Some(e): {
+                return 0
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+
+    fn Conversations(self, cancel streams.Cancellable) Result<cells.List<messaging.Conversation>, values.Fault> {
+        const done = self.LoadAll() else fault { return .Err(fault) }
+        discard done
+        const by = cells.TextMap<messaging.Conversation>(fn(value messaging.Conversation) messaging.Conversation { value.Clone() })
+        for m in self.Cache().Values().Items() {
+            var c = values.ValueOr<messaging.Conversation>(by.Get(m.Conversation()), messaging.NoConversation())
+            if c.IsNull() {
+                c = messaging.NewConversation()
+                c.SetIdValue(m.Conversation())
+                c.SetPeer(m.Conversation())
+                c.SetTitle(m.Conversation() if m.Outgoing() else m.AuthorName())
+                c.SetKind(messaging.ConversationKind.Direct)
+                by.Set(m.Conversation(), c.Clone())
+            }
+            if !m.Outgoing() && m.Time() > self.ReadUntil(m.Conversation()) {
+                c.SetUnread(c.Unread() + 1)
+            }
+            if m.Time() >= c.Activity() {
+                c.SetActivity(m.Time())
+                c.SetLastPreview(m.Preview())
+                c.SetLastAuthor(i18n.TrIn("singularity-messages", "You") if m.Outgoing() else "")
+            }
+        }
+        const list = cells.Handles<messaging.Conversation>()
+        list.AddAll(by.Values())
+        return .Ok(list)
+    }
+
+    fn Messages(self, conversation String, after Option<String>, limit i32, cancel streams.Cancellable) Result<cells.List<messaging.Message>, values.Fault> {
+        if !self.Loaded() {
+            const done = self.LoadAll() else fault { return .Err(fault) }
+            discard done
+        }
+        const list = cells.Handles<messaging.Message>()
+        for m in self.Cache().Values().Items() {
+            if m.Conversation() == conversation {
+                list.Add(m.Clone())
+            }
+        }
+        list.Sort(fn(a messaging.Message, b messaging.Message) i32 {
+            -1 if a.Time() < b.Time() else (1 if a.Time() > b.Time() else 0)
+        })
+        if list.Size() > limit return .Ok(list.Slice(list.Size() - limit, list.Size()))
+        return .Ok(list)
+    }
+
+    fn Send(self, conversation String, text String, replyTo Option<String>, cancel streams.Cancellable) Result<messaging.Message, values.Fault> {
+        const client = ModemClientGetDefault()
+        const props = appcore.NewVariantBuilder("a{sv}")
+        props.AddEntry(appcore.VariantString("number"), appcore.VariantVariant(appcore.VariantString(conversation)))
+        props.AddEntry(appcore.VariantString("text"), appcore.VariantVariant(appcore.VariantString(text)))
+        const got = client.Call(self.Modem(), ModemClientMessaging(), "Create", appcore.VariantTuple(appcore.VariantsOf([props.End()])), "(o)") else fault { return .Err(fault) }
+        const reply = got.Clone()
+        const path = reply.GetChildValue(0).GetString()
+        const got2 = client.Call(path, ModemClientSms(), "Send", appcore.NoVariant(), "()") else fault { return .Err(fault) }
+        const m = messaging.NewMessage()
+        m.SetIdValue(strings.Copy(path))
+        m.SetConversation(strings.Copy(conversation))
+        m.SetText(strings.Copy(text))
+        m.SetTime(values.RealMicros() / 1000000)
+        m.SetOutgoing(true)
+        m.SetAuthorId("me")
+        self.FirstSeen().Set(strings.Copy(path), m.Time())
+        self.Cache().Set(strings.Copy(path), m.Clone())
+        return .Ok(m)
+    }
+
+    fn MarkRead(self, conversation String, message String, cancel streams.Cancellable) Result<bool, values.Fault> {
+        self.Seen().SetInt64("read", conversation, values.RealMicros() / 1000000)
+        discard values.MakeDirectories(values.DirectoryName(self.SeenPath()))
+        const got = self.Seen().SaveToFile(self.SeenPath()) else fault { return .Err(fault) }
+        .Ok(true)
+    }
+
+    fn Start(self, peer String, cancel streams.Cancellable) Result<String, values.Fault> {
+        return .Ok(ModemSmsChannelNormalize(peer))
+    }
+}
+
+fn NoModemSmsChannel() ModemSmsChannel { ModemSmsChannel { base = messaging.NoChannel() cell = cells.NullCell<modemSmsChannelData>() } }
+
+fn modemSmsChannelFields() modemSmsChannelData {
+
+    modemSmsChannelData {
+        modem = ""
+        cache = cells.TextMap<messaging.Message>(fn(value messaging.Message) messaging.Message { value.Clone() })
+        firstSeen = cells.TextMap<i64>(fn(value i64) i64 { value })
+        seen = platform.NewKeyFile()
+        seenPath = ""
+        loaded = false
+    }
+}
+
+fn freshModemSmsChannel() ModemSmsChannel {
+    const cell0 = cells.NewCell(modemSmsChannelFields())
+    ModemSmsChannel { base = messaging.FreshChannel() cell = cell0 }
+}
+
+struct weakModemSmsChannel {
+    base messaging.WeakChannel
+    cell cells.Cell<modemSmsChannelData>
+
+    fn Clone(self) weakModemSmsChannel { weakModemSmsChannel { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Get(self) ModemSmsChannel { ModemSmsChannel { base = self.base.Get() cell = self.cell.Clone() } }
+}
+
+fn weakModemSmsChannelOf(channel ModemSmsChannel) weakModemSmsChannel { weakModemSmsChannel { base = channel.base.Weak() cell = channel.cell.Clone() } }
+
+/// Gives the channel its own operations, which do not keep it alive.
+fn implementModemSmsChannel(channel ModemSmsChannel) void {
+    const owner = weakModemSmsChannelOf(channel)
+    const owner2 = weakModemSmsChannelOf(channel)
+    const owner3 = weakModemSmsChannelOf(channel)
+    var actions = messaging.NewChannelActions(
+        fn(cancel streams.Cancellable) Result<cells.List<messaging.Conversation>, values.Fault> capture($owner) { owner.Get().Conversations(cancel) },
+        fn(conversation String, after Option<String>, limit i32, cancel streams.Cancellable) Result<cells.List<messaging.Message>, values.Fault> capture($owner2) { owner2.Get().Messages(conversation, after, limit, cancel) },
+        fn(conversation String, text String, replyTo Option<String>, cancel streams.Cancellable) Result<messaging.Message, values.Fault> capture($owner3) { owner3.Get().Send(conversation, text, replyTo, cancel) }
+    )
+    const owner4 = weakModemSmsChannelOf(channel)
+    actions.MarkRead = .Some(fn(conversation String, message String, cancel streams.Cancellable) Result<bool, values.Fault> capture($owner4) { owner4.Get().MarkRead(conversation, message, cancel) })
+    const owner5 = weakModemSmsChannelOf(channel)
+    actions.Start = .Some(fn(peer String, cancel streams.Cancellable) Result<String, values.Fault> capture($owner5) { owner5.Get().Start(peer, cancel) })
+    channel.base.Implement($actions)
+}
+
+fn NewModemSmsChannel(modem String, label String) ModemSmsChannel {
+    const made = freshModemSmsChannel()
+    implementModemSmsChannel(made)
+    made.base.SetIdValue("sms:modem:" + values.BaseName(modem))
+    made.base.SetProviderId("sms")
+    made.SetModem(strings.Copy(modem))
+    made.base.SetTitle(strings.Copy(label))
+    made.base.SetIconName("phone-symbolic")
+    made.base.SetSelfId("me")
+    made.base.SetFeatures(64)
+    made.base.SetRealtime(messaging.Realtime.Push)
+    made.base.SetPollSeconds(300)
+    made.SetSeenPath(values.JoinPath([values.UserDataDirectory(), "singularity-messages", "sms-read.ini"]))
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = made.Seen().LoadFromFile(made.SeenPath(), 0) else fault {
+            failure = .Some(fault)
+            break
+        }
+        break
+    }
+    const client = ModemClientGetDefault()
+    const owner = made.Clone()
+    discard client.OnSmsAdded(fn(value1 String, value2 String, value3 bool) void capture($owner) { discard owner.OnAdded(value1, value2, value3) })
+    const modem2 = strings.Copy(modem)
+    const owner2 = made.Clone()
+    discard client.OnSmsDeleted(fn(m String, path String) void capture($modem2, $owner2) {
+        if !strings.Equal(m, modem2) return
+        discard owner2.Cache().Unset(path)
+        owner2.base.EmitConversationsChanged()
+    })
+    made
+}
+
+fn ModemSmsChannelStateReceived() u32 { 3 }
+
+fn ModemSmsChannelStateSending() u32 { 4 }
+
+fn ModemSmsChannelStateSent() u32 { 5 }
+
+fn ModemSmsChannelPduSubmit() u32 { 2 }
+
+fn ModemSmsChannelNormalize(number String) String {
+    const sb = cells.NewWriter()
+    var c u32 = 0
+    var i = 0
+    const n = cells.Strip(number)
+    while cells.NextChar(n, &i, &c) {
+        if cells.IsDigit(c) || c == 43 && sb.Len() == 0 {
+            sb.AppendChar(c)
+        }
+    }
+    return sb.Text() if sb.Len() > 0 else strings.Copy(n)
+}

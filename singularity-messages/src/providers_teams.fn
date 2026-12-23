@@ -1,0 +1,622 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.collections
+import sinty.i18n
+import sinty.jsondoc
+import sinty.messaging
+import sinty.numeric
+import sinty.platform
+import sinty.streams
+import sinty.values
+import sit.gio
+import std.format
+import std.text as strings
+
+struct teamsProviderData {
+    made bool
+}
+
+struct TeamsProvider implements cells.Handle<TeamsProvider> {
+    base messaging.Provider
+    cell cells.Cell<teamsProviderData>
+
+    fn Clone(self) TeamsProvider { TeamsProvider { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other TeamsProvider) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) String {
+        return "teams"
+    }
+
+    fn Name(self) String {
+        return "Microsoft Teams"
+    }
+
+    fn IconName(self) String {
+        return "singularity-account-microsoft-symbolic"
+    }
+
+    fn Discover(self) Result<cells.List<messaging.Channel>, values.Fault> {
+        const list = cells.Handles<messaging.Channel>()
+        const accounts = sinty.AccountsManagerDefault().GetAccountsFor(.Chat)
+        accounts.Each(fn(_index i32, a sinty.Account) void capture(list) {
+            if a.Provider() == "microsoft" { list.Add(NewTeamsChannel(a).base) }
+        })
+        return .Ok(list)
+    }
+}
+
+fn NoTeamsProvider() TeamsProvider { TeamsProvider { base = messaging.NoProvider() cell = cells.NullCell<teamsProviderData>() } }
+
+fn teamsProviderFields() teamsProviderData {
+
+    teamsProviderData {
+        made = true
+    }
+}
+
+fn freshTeamsProvider() TeamsProvider {
+    const cell0 = cells.NewCell(teamsProviderFields())
+    TeamsProvider { base = messaging.FreshProvider() cell = cell0 }
+}
+
+/// Gives the provider its name and the way it finds channels.
+fn implementTeamsProvider(provider TeamsProvider) void {
+    const weak = provider.base.Weak()
+    const cell = provider.cell.Clone()
+    provider.base.Implement(provider.IdValue(), provider.Name(), provider.IconName(), fn() Result<cells.List<messaging.Channel>, values.Fault> capture($weak, $cell) {
+        TeamsProvider { base = weak.Get() cell = cell.Clone() }.Discover()
+    })
+}
+
+fn NewTeamsProvider() TeamsProvider {
+    const made = freshTeamsProvider()
+    implementTeamsProvider(made)
+    made
+}
+
+struct teamsChannelData {
+    account Option<sinty.Account>
+    rest Rest
+    tenant String
+    times cells.Map<String, i64>
+    consentNeeded bool
+}
+
+struct TeamsChannel implements cells.Handle<TeamsChannel> {
+    base messaging.Channel
+    cell cells.Cell<teamsChannelData>
+
+    fn Clone(self) TeamsChannel { TeamsChannel { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other TeamsChannel) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Account(self) sinty.Account { cells.Read(self.cell, fn(data teamsChannelData) sinty.Account { values.Must(data.account) }) }
+
+    fn SetAccount(self, value sinty.Account) void { self.cell.Edit(fn(&data teamsChannelData) void capture(value) { data.account = .Some(value) }) }
+
+    fn Rest(self) Rest { cells.Read(self.cell, fn(data teamsChannelData) Rest { data.rest.Clone() }) }
+
+    fn SetRest(self, value Rest) void { self.cell.Edit(fn(&data teamsChannelData) void capture(value) { data.rest = value.Clone() }) }
+
+    fn Tenant(self) String { cells.Read(self.cell, fn(data teamsChannelData) String { strings.Copy(data.tenant) }) }
+
+    fn SetTenant(self, value String) void { self.cell.Edit(fn(&data teamsChannelData) void capture(value) { data.tenant = strings.Copy(value) }) }
+
+    fn Times(self) cells.Map<String, i64> { cells.Read(self.cell, fn(data teamsChannelData) cells.Map<String, i64> { data.times.Clone() }) }
+
+    fn SetTimes(self, value cells.Map<String, i64>) void { self.cell.Edit(fn(&data teamsChannelData) void capture(value) { data.times = value.Clone() }) }
+
+    fn ConsentNeeded(self) bool { cells.Read(self.cell, fn(data teamsChannelData) bool { data.consentNeeded }) }
+
+    fn SetConsentNeeded(self, value bool) void { self.cell.Edit(fn(&data teamsChannelData) void capture(value) { data.consentNeeded = value }) }
+
+    fn EnsureSelf(self, cancel streams.Cancellable) Result<bool, values.Fault> {
+        if self.base.SelfId() != "" return .Ok(true)
+        const got = self.Rest().Ok("GET", TeamsChannelGraph() + "me?$select=id,displayName", .None, .None, cancel) else fault { return .Err(fault) }
+        const r = got.Clone()
+        self.base.SetSelfId(RestStr(r.Object(), "id", ""))
+        const creds = accountweb.CredentialsOf(self.Account(), .Chat, false) else fault { return .Err(fault) }
+        self.SetTenant(TeamsChannelTenantOf(creds.Secret()))
+        .Ok(true)
+    }
+
+    fn PhotoUrl(self, user String) String {
+        return TeamsChannelGraph() + ("users/" + TeamsChannelEsc(user) + "/photos/96x96/$value") if user != "" else ""
+    }
+
+    fn Conversations(self, cancel streams.Cancellable) Result<cells.List<messaging.Conversation>, values.Fault> {
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = self.ListChats(cancel) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const list = got.Clone()
+            self.SetConsentNeeded(false)
+            return .Ok(list)
+        }
+        match failure {
+            Some(raised): {
+                if raised.Matches("Singularity.Messaging.MessagingError.AUTH") {
+                    const e = raised.Clone()
+                    self.SetConsentNeeded(true)
+                    return .Err(values.NewFault("Singularity.Messaging.MessagingError.AUTH", i18n.TrIn("singularity-messages", "Teams chats need your permission")))
+                } else {
+                    return .Err(raised.Clone())
+                }
+            }
+            None: {}
+        }
+        panic("not reached")
+    }
+
+    fn ListChats(self, cancel streams.Cancellable) Result<cells.List<messaging.Conversation>, values.Fault> {
+        const done = self.EnsureSelf(cancel) else fault { return .Err(fault) }
+        discard done
+        const list = cells.Handles<messaging.Conversation>()
+        var url = TeamsChannelGraph() + "me/chats?$expand=members,lastMessagePreview&$top=50&$orderby=lastMessagePreview/createdDateTime%20desc"
+        var pages = 0
+        while true {
+            var holds = url != ""
+            if holds {
+                const before = pages
+                pages += 1
+                holds = before < 4
+            }
+            if !holds break
+            const got = self.Rest().Ok("GET", url, .None, .None, cancel) else fault { return .Err(fault) }
+            const r = got.Clone()
+            for n in r.ArrayMember("value").GetElements().Items() {
+                const o = n.GetObject()
+                const hiddenView = RestObj(o, "viewpoint")
+                if !hiddenView.IsNull() && hiddenView.HasMember("isHidden") && hiddenView.GetBooleanMember("isHidden") continue
+                const c = messaging.NewConversation()
+                c.SetIdValue(RestStr(o, "id", ""))
+                const typeValue = RestStr(o, "chatType", "")
+                c.SetKind(messaging.ConversationKind.Direct if typeValue == "oneOnOne" else messaging.ConversationKind.Group)
+                var others = cells.Texts()
+                var faces = cells.Texts()
+                for mn in RestArr(o, "members").GetElements().Items() {
+                    const mo = mn.GetObject()
+                    const uid = RestStr(mo, "userId", "")
+                    if uid == self.base.SelfId() continue
+                    const dn = RestStr(mo, "displayName", "")
+                    if dn != "" {
+                        others.Add(strings.Copy(dn))
+                    }
+                    if c.Kind() == messaging.ConversationKind.Direct {
+                        c.SetPeer(RestStr(mo, "email", uid))
+                        c.SetAvatarUrl(self.PhotoUrl(uid))
+                    } else {
+                        if uid != "" && faces.Size() < 2 {
+                            faces.Add(self.PhotoUrl(uid))
+                        }
+                    }
+                }
+                if c.Kind() == messaging.ConversationKind.Group && faces.Size() > 0 {
+                    c.SetAvatarUrl(GroupAvatarPrefix() + cells.Join("\n", faces))
+                }
+                c.SetTitle(RestStr(o, "topic", ""))
+                if c.Title() == "" {
+                    c.SetTitle(cells.Join(", ", others) if others.Size() > 0 else i18n.TrIn("singularity-messages", "Chat"))
+                }
+                c.SetActivity(RestIsoTime(RestStr(o, "lastUpdatedDateTime", "")))
+                const preview = RestObj(o, "lastMessagePreview")
+                if !preview.IsNull() {
+                    const body = RestObj(preview, "body")
+                    if !body.IsNull() {
+                        c.SetLastPreview(values.Replaced(RestStripHtml(RestStr(body, "content", "")), "\n", " "))
+                    }
+                    const created = RestIsoTime(RestStr(preview, "createdDateTime", ""))
+                    if created > c.Activity() {
+                        c.SetActivity(created)
+                    }
+                    const from = RestObj(preview, "from")
+                    const user = RestObj(from, "user") if !from.IsNull() else jsondoc.NoObject()
+                    if !user.IsNull() {
+                        c.SetLastAuthor(i18n.TrIn("singularity-messages", "You") if RestStr(user, "id", "") == self.base.SelfId() else RestStr(user, "displayName", ""))
+                    }
+                    const viewValue = RestObj(o, "viewpoint")
+                    const read i64 = RestIsoTime(RestStr(viewValue, "lastMessageReadDateTime", "")) if !viewValue.IsNull() else 0
+                    const mine = !user.IsNull() && RestStr(user, "id", "") == self.base.SelfId()
+                    c.SetUnread(1 if !mine && created > read else 0)
+                }
+                list.Add(c.Clone())
+            }
+            url = RestStr(r.Object(), "@odata.nextLink", "")
+        }
+        return .Ok(list)
+    }
+
+    fn Parse(self, o jsondoc.Object, conversation String) messaging.Message {
+        const m = messaging.NewMessage()
+        m.SetIdValue(RestStr(o, "id", ""))
+        m.SetConversation(strings.Copy(conversation))
+        m.SetTime(RestIsoTime(RestStr(o, "createdDateTime", "")))
+        self.Times().Set(m.IdValue(), m.Time())
+        const from = RestObj(o, "from")
+        const user = RestObj(from, "user") if !from.IsNull() else jsondoc.NoObject()
+        if !user.IsNull() {
+            m.SetAuthorId(RestStr(user, "id", ""))
+            m.SetAuthorName(RestStr(user, "displayName", ""))
+        }
+        m.SetOutgoing(m.AuthorId() != "" && m.AuthorId() == self.base.SelfId())
+        m.SetSystem(RestStr(o, "messageType", "") != "message")
+        m.SetDeleted(RestStr(o, "deletedDateTime", "") != "")
+        m.SetEdited(RestStr(o, "lastEditedDateTime", "") != "")
+        const body = RestObj(o, "body")
+        if !body.IsNull() && RestStr(body, "contentType", "") == "html" {
+            const html = RestStr(body, "content", "")
+            m.SetText(RestStripHtml(html))
+            var failure Option<values.Fault> = .None
+            while true {
+                var mi = platform.NoMatchInfo()
+                const got = platform.NewRegex("<img[^>]*src=\"([^\"]*/hostedContents/[^\"]*)\"", 1) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const re = got.Clone()
+                const found = re.Match(html)
+                mi = found.Clone()
+                discard found.Matches()
+                while mi.Matches() {
+                    const a = messaging.NewAttachment()
+                    a.SetName(i18n.TrIn("singularity-messages", "Image"))
+                    a.SetUrl(values.Replaced(cells.OrEmpty(mi.Fetch(1)), "&amp;", "&"))
+                    a.SetMime("image/png")
+                    m.Attachments().Add(a.Clone())
+                    discard mi.Next()
+                }
+                break
+            }
+            match failure {
+                Some(raised): {
+                    if raised.Matches("GLib.RegexError") {
+                    } else {
+                    }
+                }
+                None: {}
+            }
+        } else {
+            if !body.IsNull() {
+                m.SetText(RestStr(body, "content", ""))
+            }
+        }
+        if m.System() && m.Text() == "" {
+            m.SetText(i18n.TrIn("singularity-messages", "Conversation updated"))
+        }
+        for n in RestArr(o, "attachments").GetElements().Items() {
+            const at = n.GetObject()
+            const kind = RestStr(at, "contentType", "")
+            if kind == "messageReference" {
+                m.SetReplyTo(RestStr(at, "id", ""))
+                continue
+            }
+            const a = messaging.NewAttachment()
+            a.SetName(RestStr(at, "name", ""))
+            a.SetUrl(RestStr(at, "contentUrl", ""))
+            a.SetMime("" if kind == "reference" else strings.Copy(kind))
+            m.Attachments().Add(a.Clone())
+        }
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = platform.NewRegex("<attachment id=\"[^\"]*\"></attachment>", 0) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const got2 = got.Replace(m.Text(), 0, "") else fault {
+                failure = .Some(fault)
+                break
+            }
+            m.SetText(cells.Strip(got2))
+            break
+        }
+        match failure {
+            Some(raised): {
+                if raised.Matches("GLib.RegexError") {
+                } else {
+                }
+            }
+            None: {}
+        }
+        for n2 in RestArr(o, "reactions").GetElements().Items() {
+            const ro = n2.GetObject()
+            const emoji = RestStr(ro, "displayName", RestStr(ro, "reactionType", ""))
+            if emoji == "" continue
+            m.Reactions().Set(strings.Copy(emoji), values.ValueOr<i32>(m.Reactions().Get(emoji), 0) + 1 if m.Reactions().Has(emoji) else 1)
+            const u = RestObj(ro, "user")
+            const uu = RestObj(u, "user") if !u.IsNull() else jsondoc.NoObject()
+            if !uu.IsNull() && RestStr(uu, "id", "") == self.base.SelfId() {
+                discard m.OwnReactions().Add(strings.Copy(emoji))
+            }
+        }
+        return m
+    }
+
+    fn Messages(self, conversation String, after Option<String>, limit i32, cancel streams.Cancellable) Result<cells.List<messaging.Message>, values.Fault> {
+        const done = self.EnsureSelf(cancel) else fault { return .Err(fault) }
+        discard done
+        const got = self.Rest().Ok("GET", TeamsChannelGraph() + ("chats/" + TeamsChannelEsc(conversation) + "/messages?$top=" + format.I32(numeric.ClampInt(limit, 1, 50))), .None, .None, cancel) else fault { return .Err(fault) }
+        const r = got.Clone()
+        const items = r.ArrayMember("value").GetElements()
+        const floor i64 = values.ValueOr<i64>(self.Times().Get(cells.OrEmpty(after)), 0) if !after.IsNone() && self.Times().Has(cells.OrEmpty(after)) else -1
+        const list = cells.Handles<messaging.Message>()
+        for i in range(items.Size() - 1, 0 - 1, -1) {
+            const m = self.Parse(items.At(i).GetObject(), conversation)
+            if floor >= 0 && m.Time() < floor continue
+            list.Add(m.Clone())
+        }
+        return .Ok(list)
+    }
+
+    fn Send(self, conversation String, text String, replyTo Option<String>, cancel streams.Cancellable) Result<messaging.Message, values.Fault> {
+        const done = self.EnsureSelf(cancel) else fault { return .Err(fault) }
+        discard done
+        const got = self.Rest().Json("POST", TeamsChannelGraph() + ("chats/" + TeamsChannelEsc(conversation) + "/messages"), TeamsChannelTextBody(text), cancel) else fault { return .Err(fault) }
+        const r = got.Clone()
+        return .Ok(self.Parse(r.Object(), conversation))
+    }
+
+    fn Upload(self, conversation String, file platform.File, caption String, cancel streams.Cancellable) Result<messaging.Message, values.Fault> {
+        const files = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+        files.Add(file.Clone())
+        const got = self.SendImages(conversation, files, caption, cancel) else fault { return .Err(fault) }
+        return .Ok(got.Clone())
+    }
+
+    fn SendImages(self, conversation String, files cells.List<platform.File>, text String, cancel streams.Cancellable) Result<messaging.Message, values.Fault> {
+        const done = self.EnsureSelf(cancel) else fault { return .Err(fault) }
+        discard done
+        const html = cells.NewWriter()
+        const hosted = jsondoc.NewArray()
+        var n = 0
+        for file in files.Items() {
+            const got = platform.QueryInfo(file, true) else fault { return .Err(fault) }
+            const info = got.Clone()
+            const found = gio.ContentTypeGetMimeType(cells.Or(info.GetContentType(), ""))
+            const typeValue = strings.Copy(found) if !false else ""
+            if !strings.StartsWith(typeValue, "image/") {
+                return .Err(values.NewFault("Singularity.Messaging.MessagingError.NOT_SUPPORTED", i18n.Fill1(i18n.TrIn("singularity-messages", "Teams chats only accept images here: %s"), cells.OrEmpty(file.GetBasename()))))
+            }
+            var data = values.NoOctets()
+            const loaded = file.LoadContents() else fault { return .Err(fault) }
+            data = loaded.Clone()
+            n += 1
+            const h = jsondoc.NewObject()
+            h.SetStringMember("@microsoft.graph.temporaryId", format.I32(n))
+            h.SetStringMember("contentBytes", values.EncodeBase64(data))
+            h.SetStringMember("contentType", typeValue)
+            hosted.AddObjectElement(h)
+            html.Append("<p><img src=\"../hostedContents/" + format.I32(n) + "/$value\"></p>")
+        }
+        if cells.Strip(text) != "" {
+            html.Append("<p>" + values.Replaced(cells.EscapeMarkup(cells.Strip(text)), "\n", "<br>") + "</p>")
+        }
+        const b = jsondoc.NewObject()
+        b.SetStringMember("contentType", "html")
+        b.SetStringMember("content", html.Text())
+        const body = jsondoc.NewObject()
+        body.SetObjectMember("body", b)
+        body.SetArrayMember("hostedContents", hosted)
+        const got = self.Rest().Json("POST", TeamsChannelGraph() + ("chats/" + TeamsChannelEsc(conversation) + "/messages"), body, cancel) else fault { return .Err(fault) }
+        const r = got.Clone()
+        return .Ok(self.Parse(r.Object(), conversation))
+    }
+
+    fn HideChat(self, conversation String, cancel streams.Cancellable) Result<bool, values.Fault> {
+        const done = self.EnsureSelf(cancel) else fault { return .Err(fault) }
+        discard done
+        const user = jsondoc.NewObject()
+        user.SetStringMember("id", self.base.SelfId())
+        if self.Tenant() != "" {
+            user.SetStringMember("tenantId", self.Tenant())
+        }
+        const body = jsondoc.NewObject()
+        body.SetObjectMember("user", user)
+        const got = self.Rest().Json("POST", TeamsChannelGraph() + ("chats/" + TeamsChannelEsc(conversation) + "/hideForUser"), body, cancel) else fault { return .Err(fault) }
+        .Ok(true)
+    }
+
+    fn Edit(self, conversation String, message String, text String, cancel streams.Cancellable) Result<bool, values.Fault> {
+        const got = self.Rest().Json("PATCH", TeamsChannelGraph() + ("chats/" + TeamsChannelEsc(conversation) + "/messages/" + TeamsChannelEsc(message)), TeamsChannelTextBody(text), cancel) else fault { return .Err(fault) }
+        .Ok(true)
+    }
+
+    fn Remove(self, conversation String, message String, cancel streams.Cancellable) Result<bool, values.Fault> {
+        const done = self.EnsureSelf(cancel) else fault { return .Err(fault) }
+        discard done
+        const got = self.Rest().Json("POST", TeamsChannelGraph() + ("users/" + TeamsChannelEsc(self.base.SelfId()) + "/chats/" + TeamsChannelEsc(conversation) + "/messages/" + TeamsChannelEsc(message) + "/softDelete"), jsondoc.NewObject(), cancel) else fault { return .Err(fault) }
+        .Ok(true)
+    }
+
+    fn React(self, conversation String, message String, emoji String, add bool, cancel streams.Cancellable) Result<bool, values.Fault> {
+        const body = jsondoc.NewObject()
+        body.SetStringMember("reactionType", emoji)
+        const got = self.Rest().Json("POST", TeamsChannelGraph() + ("chats/" + TeamsChannelEsc(conversation) + "/messages/" + TeamsChannelEsc(message) + "/" + ("setReaction" if add else "unsetReaction")), body, cancel) else fault { return .Err(fault) }
+        .Ok(true)
+    }
+
+    fn MarkRead(self, conversation String, message String, cancel streams.Cancellable) Result<bool, values.Fault> {
+        const done = self.EnsureSelf(cancel) else fault { return .Err(fault) }
+        discard done
+        const user = jsondoc.NewObject()
+        user.SetStringMember("id", self.base.SelfId())
+        if self.Tenant() != "" {
+            user.SetStringMember("tenantId", self.Tenant())
+        }
+        const body = jsondoc.NewObject()
+        body.SetObjectMember("user", user)
+        const got = self.Rest().Json("POST", TeamsChannelGraph() + ("chats/" + TeamsChannelEsc(conversation) + "/markChatReadForUser"), body, cancel) else fault { return .Err(fault) }
+        .Ok(true)
+    }
+
+    fn Start(self, peer String, cancel streams.Cancellable) Result<String, values.Fault> {
+        const done = self.EnsureSelf(cancel) else fault { return .Err(fault) }
+        discard done
+        const members = jsondoc.NewArray()
+        members.AddObjectElement(TeamsChannelMember(self.base.SelfId()))
+        members.AddObjectElement(TeamsChannelMember(peer))
+        const body = jsondoc.NewObject()
+        body.SetStringMember("chatType", "oneOnOne")
+        body.SetArrayMember("members", members)
+        const got = self.Rest().Json("POST", TeamsChannelGraph() + "chats", body, cancel) else fault { return .Err(fault) }
+        const r = got.Clone()
+        return .Ok(RestStr(r.Object(), "id", ""))
+    }
+
+    fn SearchPeople(self, query String, cancel streams.Cancellable) Result<cells.List<messaging.Peer>, values.Fault> {
+        const list = cells.Handles<messaging.Peer>()
+        const got = self.Rest().Call("GET", TeamsChannelGraph() + "me/people?$top=15&$search=" + TeamsChannelEsc("\"" + query + "\""), .None, .None, cancel) else fault { return .Err(fault) }
+        const r = got.Clone()
+        if r.Status() != 200 return .Ok(list)
+        for n in r.ArrayMember("value").GetElements().Items() {
+            const o = n.GetObject()
+            const upn = RestStr(o, "userPrincipalName", "")
+            if upn == "" continue
+            list.Add(messaging.NewPeer(upn, RestStr(o, "displayName", upn), upn))
+        }
+        return .Ok(list)
+    }
+
+    fn Download(self, attachment messaging.Attachment, cancel streams.Cancellable) Result<values.Octets, values.Fault> {
+        if attachment.Url() == "" || !strings.StartsWith(attachment.Url(), TeamsChannelGraph()) return .Ok(values.NoOctets())
+        const got = self.Rest().Http().Send("GET", attachment.Url(), .None, values.NoOctets(), cells.NullMap<String, String>(), cancel) else fault { return .Err(fault) }
+        const r = got.Clone()
+        return .Ok(r.Body() if r.Ok() else values.NoOctets())
+    }
+}
+
+fn NoTeamsChannel() TeamsChannel { TeamsChannel { base = messaging.NoChannel() cell = cells.NullCell<teamsChannelData>() } }
+
+fn teamsChannelFields() teamsChannelData {
+
+    teamsChannelData {
+        account = .None
+        rest = NoRest()
+        tenant = ""
+        times = cells.TextMap<i64>(fn(value i64) i64 { value })
+        consentNeeded = false
+    }
+}
+
+fn freshTeamsChannel() TeamsChannel {
+    const cell0 = cells.NewCell(teamsChannelFields())
+    TeamsChannel { base = messaging.FreshChannel() cell = cell0 }
+}
+
+struct weakTeamsChannel {
+    base messaging.WeakChannel
+    cell cells.Cell<teamsChannelData>
+
+    fn Clone(self) weakTeamsChannel { weakTeamsChannel { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Get(self) TeamsChannel { TeamsChannel { base = self.base.Get() cell = self.cell.Clone() } }
+}
+
+fn weakTeamsChannelOf(channel TeamsChannel) weakTeamsChannel { weakTeamsChannel { base = channel.base.Weak() cell = channel.cell.Clone() } }
+
+/// Gives the channel its own operations, which do not keep it alive.
+fn implementTeamsChannel(channel TeamsChannel) void {
+    const owner = weakTeamsChannelOf(channel)
+    const owner2 = weakTeamsChannelOf(channel)
+    const owner3 = weakTeamsChannelOf(channel)
+    var actions = messaging.NewChannelActions(
+        fn(cancel streams.Cancellable) Result<cells.List<messaging.Conversation>, values.Fault> capture($owner) { owner.Get().Conversations(cancel) },
+        fn(conversation String, after Option<String>, limit i32, cancel streams.Cancellable) Result<cells.List<messaging.Message>, values.Fault> capture($owner2) { owner2.Get().Messages(conversation, after, limit, cancel) },
+        fn(conversation String, text String, replyTo Option<String>, cancel streams.Cancellable) Result<messaging.Message, values.Fault> capture($owner3) { owner3.Get().Send(conversation, text, replyTo, cancel) }
+    )
+    const owner4 = weakTeamsChannelOf(channel)
+    actions.Upload = .Some(fn(conversation String, file platform.File, caption String, cancel streams.Cancellable) Result<messaging.Message, values.Fault> capture($owner4) { owner4.Get().Upload(conversation, file, caption, cancel) })
+    const owner5 = weakTeamsChannelOf(channel)
+    actions.MarkRead = .Some(fn(conversation String, message String, cancel streams.Cancellable) Result<bool, values.Fault> capture($owner5) { owner5.Get().MarkRead(conversation, message, cancel) })
+    const owner6 = weakTeamsChannelOf(channel)
+    actions.Edit = .Some(fn(conversation String, message String, text String, cancel streams.Cancellable) Result<bool, values.Fault> capture($owner6) { owner6.Get().Edit(conversation, message, text, cancel) })
+    const owner7 = weakTeamsChannelOf(channel)
+    actions.Remove = .Some(fn(conversation String, message String, cancel streams.Cancellable) Result<bool, values.Fault> capture($owner7) { owner7.Get().Remove(conversation, message, cancel) })
+    const owner8 = weakTeamsChannelOf(channel)
+    actions.React = .Some(fn(conversation String, message String, emoji String, add bool, cancel streams.Cancellable) Result<bool, values.Fault> capture($owner8) { owner8.Get().React(conversation, message, emoji, add, cancel) })
+    const owner9 = weakTeamsChannelOf(channel)
+    actions.Start = .Some(fn(peer String, cancel streams.Cancellable) Result<String, values.Fault> capture($owner9) { owner9.Get().Start(peer, cancel) })
+    const owner10 = weakTeamsChannelOf(channel)
+    actions.Download = .Some(fn(attachment messaging.Attachment, cancel streams.Cancellable) Result<values.Octets, values.Fault> capture($owner10) { owner10.Get().Download(attachment, cancel) })
+    const owner11 = weakTeamsChannelOf(channel)
+    actions.SearchPeople = .Some(fn(query String, cancel streams.Cancellable) Result<cells.List<messaging.Peer>, values.Fault> capture($owner11) { owner11.Get().SearchPeople(query, cancel) })
+    channel.base.Implement($actions)
+}
+
+fn NewTeamsChannel(account sinty.Account) TeamsChannel {
+    const made = freshTeamsChannel()
+    implementTeamsChannel(made)
+    made.base.SetIdValue("teams:" + account.Id())
+    made.base.SetProviderId("teams")
+    made.SetAccount(account)
+    made.base.SetAccountId(account.Id())
+    made.base.SetTitle(account.DisplayName())
+    made.base.SetIconName("singularity-account-microsoft-symbolic")
+    made.base.SetFeatures(((((1 | 4) | 8) | 16) | 32) | 64)
+    made.base.SetRealtime(messaging.Realtime.Poll)
+    made.base.SetPollSeconds(20)
+    made.SetRest(NewRest(account))
+    made
+}
+
+fn TeamsChannelGraph() String { "https://graph.microsoft.com/v1.0/" }
+
+fn TeamsChannelTenantOf(jwt String) String {
+    const parts = cells.Split(jwt, ".", 0)
+    if parts.Size() < 2 return ""
+    var b = values.Replaced(values.Replaced(parts.At(1), "-", "+"), "_", "/")
+    while cells.Length(b) % 4 != 0 {
+        b += "="
+    }
+    var failure Option<values.Fault> = .None
+    while true {
+        const parser = jsondoc.NewParser()
+        const got = parser.LoadFromData(values.DecodeBase64(b).Text()) else fault {
+            failure = .Some(fault)
+            break
+        }
+        return RestStr(parser.GetRoot().GetObject(), "tid", "")
+    }
+    match failure {
+        Some(e): {
+            return ""
+        }
+        None: {}
+    }
+    panic("not reached")
+}
+
+fn TeamsChannelEsc(s String) String {
+    return platform.UriEscape(s, "", false)
+}
+
+fn TeamsChannelTextBody(text String) jsondoc.Object {
+    const b = jsondoc.NewObject()
+    b.SetStringMember("contentType", "text")
+    b.SetStringMember("content", text)
+    const body = jsondoc.NewObject()
+    body.SetObjectMember("body", b)
+    return body
+}
+
+fn TeamsChannelMember(user String) jsondoc.Object {
+    const o = jsondoc.NewObject()
+    o.SetStringMember("@odata.type", "#microsoft.graph.aadUserConversationMember")
+    const roles = jsondoc.NewArray()
+    roles.AddStringElement("owner")
+    o.SetArrayMember("roles", roles)
+    o.SetStringMember("user@odata.bind", "https://graph.microsoft.com/v1.0/users('" + user + "')")
+    return o
+}

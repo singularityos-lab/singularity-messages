@@ -1,0 +1,207 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.collab
+import sinty.i18n
+import sinty.messaging
+import sinty.values
+import sit
+import std.text as strings
+
+struct newGroupDialogStarted {
+    channel messaging.Channel
+    conversation String
+}
+
+struct newGroupDialogData {
+    engine Engine
+    nameRow Option<sinty.EntryRow>
+    people Option<sit.ListBox>
+    hint Option<sit.Label>
+    createButton Option<sit.Button>
+    candidates cells.List<GroupMember>
+    chosen cells.Set<i32>
+    startedEvent cells.Signal<newGroupDialogStarted>
+}
+
+struct NewGroupDialog implements cells.Handle<NewGroupDialog> {
+    native Option<sinty.AppDialog>
+    cell cells.Cell<newGroupDialogData>
+
+    fn Clone(self) NewGroupDialog { NewGroupDialog { native = self.native cell = self.cell.Clone() } }
+
+    fn Same(self, other NewGroupDialog) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn base(self) sinty.AppDialog { values.Must(self.native) }
+
+    fn Engine(self) Engine { cells.Read(self.cell, fn(data newGroupDialogData) Engine { data.engine.Clone() }) }
+
+    fn SetEngine(self, value Engine) void { self.cell.Edit(fn(&data newGroupDialogData) void capture(value) { data.engine = value.Clone() }) }
+
+    fn NameRow(self) sinty.EntryRow { cells.Read(self.cell, fn(data newGroupDialogData) sinty.EntryRow { values.Must(data.nameRow) }) }
+
+    fn SetNameRow(self, value sinty.EntryRow) void { self.cell.Edit(fn(&data newGroupDialogData) void capture(value) { data.nameRow = .Some(value) }) }
+
+    fn People(self) sit.ListBox { cells.Read(self.cell, fn(data newGroupDialogData) sit.ListBox { values.Must(data.people) }) }
+
+    fn SetPeople(self, value sit.ListBox) void { self.cell.Edit(fn(&data newGroupDialogData) void capture(value) { data.people = .Some(value) }) }
+
+    fn Hint(self) sit.Label { cells.Read(self.cell, fn(data newGroupDialogData) sit.Label { values.Must(data.hint) }) }
+
+    fn SetHint(self, value sit.Label) void { self.cell.Edit(fn(&data newGroupDialogData) void capture(value) { data.hint = .Some(value) }) }
+
+    fn CreateButton(self) sit.Button { cells.Read(self.cell, fn(data newGroupDialogData) sit.Button { values.Must(data.createButton) }) }
+
+    fn SetCreateButton(self, value sit.Button) void { self.cell.Edit(fn(&data newGroupDialogData) void capture(value) { data.createButton = .Some(value) }) }
+
+    fn Candidates(self) cells.List<GroupMember> { cells.Read(self.cell, fn(data newGroupDialogData) cells.List<GroupMember> { data.candidates.Clone() }) }
+
+    fn SetCandidates(self, value cells.List<GroupMember>) void { self.cell.Edit(fn(&data newGroupDialogData) void capture(value) { data.candidates = value.Clone() }) }
+
+    fn Chosen(self) cells.Set<i32> { cells.Read(self.cell, fn(data newGroupDialogData) cells.Set<i32> { data.chosen.Clone() }) }
+
+    fn SetChosen(self, value cells.Set<i32>) void { self.cell.Edit(fn(&data newGroupDialogData) void capture(value) { data.chosen = value.Clone() }) }
+
+    fn OnStarted(self, $handler fn(messaging.Channel, String) void) u64 { cells.Read(self.cell, fn(data newGroupDialogData) cells.Signal<newGroupDialogStarted> { data.startedEvent.Clone() }).Connect(fn(value newGroupDialogStarted) void capture($handler) { handler(value.channel, value.conversation) }) }
+
+    fn EmitStarted(self, channel messaging.Channel, conversation String) void { cells.Read(self.cell, fn(data newGroupDialogData) cells.Signal<newGroupDialogStarted> { data.startedEvent.Clone() }).Emit(newGroupDialogStarted { channel = channel.Clone() conversation = strings.Copy(conversation) }) }
+
+    fn ForgetStarted(self, id u64) void { cells.Read(self.cell, fn(data newGroupDialogData) cells.Signal<newGroupDialogStarted> { data.startedEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data newGroupDialogData) cells.Signal<newGroupDialogStarted> { data.startedEvent.Clone() }).Disconnect(id)
+    }
+
+    fn Collect(self) void {
+        const known = cells.TextSet()
+        for e in self.Engine().Entries(.None, "").Items() {
+            if e.Channel().IdValue() == "groups:local" continue
+            if e.Conversation().Kind() != messaging.ConversationKind.Direct continue
+            const key = EngineKeyOf(e.Channel().IdValue(), e.Conversation().IdValue())
+            if !known.Add(strings.Copy(key)) continue
+            self.AddCandidate(NewGroupMember(e.Channel().IdValue(), e.Conversation().IdValue(), e.Conversation().Title()), e.Channel().Title())
+        }
+        if collab.ClientInstalled() {
+            for p in collab.ClientGetDefault().People().Items() {
+                const key = EngineKeyOf(GroupsChannelNearby(), p.IdValue())
+                if !known.Add(strings.Copy(key)) continue
+                self.AddCandidate(NewGroupMember(GroupsChannelNearby(), p.IdValue(), p.Name()), i18n.TrIn("singularity-messages", "Nearby Computers"))
+            }
+        }
+        if self.Candidates().Size() == 0 {
+            self.Hint().SetLabel(i18n.TrIn("singularity-messages", "Groups use existing conversations. Start one first."))
+        }
+    }
+
+    fn AddCandidate(self, member GroupMember, detail String) void {
+        const index = self.Candidates().Size()
+        self.Candidates().Add(member.Clone())
+        const row = sinty.NewActionRow(member.Name() if member.Name() != "" else member.Conversation(), detail)
+        row.SetIconName("avatar-default-symbolic")
+        const row2 = row
+        const check = sit.NewCheckButton()
+        check.SetValign(sit.Align.Center)
+        const owner = self.Clone()
+        discard check.OnToggled(fn() void capture(check, $owner, index) {
+            if check.GetActive() {
+                discard owner.Chosen().Add(index)
+            } else {
+                discard owner.Chosen().Remove(index)
+            }
+            owner.CreateButton().SetSensitive(owner.Chosen().Size() > 0)
+        })
+        row2.AddSuffix(check)
+        row2.Row.SetActivatable(true)
+        discard row2.OnActivated(fn() void capture(check) {
+            check.SetActive(!check.GetActive())
+        })
+        self.People().Append(row2.AsWidget())
+    }
+
+    fn Create(self) void {
+        const groups = GroupsProviderInstance()
+        if groups.IsNull() {
+            self.Hint().SetLabel(i18n.TrIn("singularity-messages", "Groups are still loading. Try again in a moment."))
+            return
+        }
+        const members = cells.Handles<GroupMember>()
+        for i in self.Chosen().Keys().Items() {
+            members.Add(self.Candidates().At(i))
+        }
+        const g = groups.Create(self.NameRow().Entry.GetText(), members)
+        self.EmitStarted(groups.base, g.IdValue())
+        self.base().CloseDialog()
+    }
+}
+
+fn NoNewGroupDialog() NewGroupDialog { NewGroupDialog { native = .None cell = cells.NullCell<newGroupDialogData>() } }
+
+fn newGroupDialogFields() newGroupDialogData {
+
+    newGroupDialogData {
+        engine = NoEngine()
+        nameRow = .None
+        people = .None
+        hint = .None
+        createButton = .None
+        candidates = cells.Handles<GroupMember>()
+        chosen = cells.IntSet()
+        startedEvent = cells.NewSignal<newGroupDialogStarted>()
+    }
+}
+
+fn freshNewGroupDialog() NewGroupDialog {
+    const base = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_src_new_group.vala", "base widget Singularity.Widgets.AppDialog")
+    NewGroupDialog { native = .Some(base) cell = cells.NewCell(newGroupDialogFields()) }
+}
+
+fn NewNewGroupDialog(app sit.Application, parent sit.Window, engine Engine) NewGroupDialog {
+    const made = freshNewGroupDialog()
+    unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_new_group:19", "base constructor")
+    made.SetEngine(engine.Clone())
+    made.base().Window.SetTransientFor(parent)
+    made.base().Window.SetTitle(i18n.TrIn("singularity-messages", "New Group"))
+    made.base().Window.SetDefaultSize(460, 560)
+    const box = sit.NewBox(sit.Orientation.Vertical, 12)
+    box.SetMarginStart(18)
+    box.SetMarginEnd(18)
+    box.SetMarginBottom(18)
+    box.SetMarginTop(6)
+    const nameGroup = sinty.NewPreferencesGroup(i18n.TrIn("singularity-messages", "Group"))
+    made.SetNameRow(sinty.NewEntryRow(i18n.TrIn("singularity-messages", "Name"), ""))
+    nameGroup.AddRow(made.NameRow().AsWidget())
+    box.Append(nameGroup.AsWidget())
+    const label = sit.NewLabel(i18n.TrIn("singularity-messages", "Members"))
+    label.AddCssClass("heading")
+    label.SetXalign(0)
+    box.Append(label)
+    made.SetPeople(sit.NewListBox())
+    made.People().AddCssClass("boxed-list")
+    made.People().SetSelectionMode(sit.SelectionMode.None)
+    const scroll = sit.NewScrolledWindow()
+    const policy = scroll.GetPolicy()
+    scroll.SetPolicy(sit.PolicyType.Never, policy.VscrollbarPolicy)
+    scroll.SetVexpand(true)
+    scroll.SetChild(made.People())
+    box.Append(scroll)
+    made.SetHint(sit.NewLabel(""))
+    made.Hint().AddCssClass("dim-label")
+    made.Hint().SetWrap(true)
+    made.Hint().SetXalign(0)
+    box.Append(made.Hint())
+    made.SetCreateButton(sit.NewButtonWithLabel(i18n.TrIn("singularity-messages", "Create Group")))
+    made.CreateButton().AddCssClass("suggested-action")
+    made.CreateButton().SetHalign(sit.Align.End)
+    made.CreateButton().SetSensitive(false)
+    const owner = made.Clone()
+    discard made.CreateButton().OnClicked(fn() void capture($owner) { discard owner.Create() })
+    box.Append(made.CreateButton())
+    made.base().Content.Append(box)
+    made.Collect()
+    made
+}

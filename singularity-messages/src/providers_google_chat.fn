@@ -1,0 +1,422 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.collections
+import sinty.i18n
+import sinty.jsondoc
+import sinty.messaging
+import sinty.numeric
+import sinty.platform
+import sinty.streams
+import sinty.values
+import std.format
+import std.text as strings
+
+struct googleChatProviderData {
+    made bool
+}
+
+struct GoogleChatProvider implements cells.Handle<GoogleChatProvider> {
+    base messaging.Provider
+    cell cells.Cell<googleChatProviderData>
+
+    fn Clone(self) GoogleChatProvider { GoogleChatProvider { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other GoogleChatProvider) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn IdValue(self) String {
+        return "google-chat"
+    }
+
+    fn Name(self) String {
+        return "Google Chat"
+    }
+
+    fn IconName(self) String {
+        return "singularity-account-google-symbolic"
+    }
+
+    fn Discover(self) Result<cells.List<messaging.Channel>, values.Fault> {
+        const list = cells.Handles<messaging.Channel>()
+        const accounts = sinty.AccountsManagerDefault().GetAccountsFor(.Chat)
+        accounts.Each(fn(_index i32, a sinty.Account) void capture(list) {
+            if a.Provider() == "google" { list.Add(NewGoogleChatChannel(a).base) }
+        })
+        return .Ok(list)
+    }
+}
+
+fn NoGoogleChatProvider() GoogleChatProvider { GoogleChatProvider { base = messaging.NoProvider() cell = cells.NullCell<googleChatProviderData>() } }
+
+fn googleChatProviderFields() googleChatProviderData {
+
+    googleChatProviderData {
+        made = true
+    }
+}
+
+fn freshGoogleChatProvider() GoogleChatProvider {
+    const cell0 = cells.NewCell(googleChatProviderFields())
+    GoogleChatProvider { base = messaging.FreshProvider() cell = cell0 }
+}
+
+/// Gives the provider its name and the way it finds channels.
+fn implementGoogleChatProvider(provider GoogleChatProvider) void {
+    const weak = provider.base.Weak()
+    const cell = provider.cell.Clone()
+    provider.base.Implement(provider.IdValue(), provider.Name(), provider.IconName(), fn() Result<cells.List<messaging.Channel>, values.Fault> capture($weak, $cell) {
+        GoogleChatProvider { base = weak.Get() cell = cell.Clone() }.Discover()
+    })
+}
+
+fn NewGoogleChatProvider() GoogleChatProvider {
+    const made = freshGoogleChatProvider()
+    implementGoogleChatProvider(made)
+    made
+}
+
+struct googleChatChannelData {
+    rest Rest
+    baseUrl String
+    names cells.Map<String, String>
+    updateTimes cells.Map<String, String>
+}
+
+struct GoogleChatChannel implements cells.Handle<GoogleChatChannel> {
+    base messaging.Channel
+    cell cells.Cell<googleChatChannelData>
+
+    fn Clone(self) GoogleChatChannel { GoogleChatChannel { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other GoogleChatChannel) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Rest(self) Rest { cells.Read(self.cell, fn(data googleChatChannelData) Rest { data.rest.Clone() }) }
+
+    fn SetRest(self, value Rest) void { self.cell.Edit(fn(&data googleChatChannelData) void capture(value) { data.rest = value.Clone() }) }
+
+    fn BaseUrl(self) String { cells.Read(self.cell, fn(data googleChatChannelData) String { strings.Copy(data.baseUrl) }) }
+
+    fn SetBaseUrl(self, value String) void { self.cell.Edit(fn(&data googleChatChannelData) void capture(value) { data.baseUrl = strings.Copy(value) }) }
+
+    fn Names(self) cells.Map<String, String> { cells.Read(self.cell, fn(data googleChatChannelData) cells.Map<String, String> { data.names.Clone() }) }
+
+    fn SetNames(self, value cells.Map<String, String>) void { self.cell.Edit(fn(&data googleChatChannelData) void capture(value) { data.names = value.Clone() }) }
+
+    fn UpdateTimes(self) cells.Map<String, String> { cells.Read(self.cell, fn(data googleChatChannelData) cells.Map<String, String> { data.updateTimes.Clone() }) }
+
+    fn SetUpdateTimes(self, value cells.Map<String, String>) void { self.cell.Edit(fn(&data googleChatChannelData) void capture(value) { data.updateTimes = value.Clone() }) }
+
+    fn EnsureSelf(self, cancel streams.Cancellable) Result<bool, values.Fault> {
+        if self.base.SelfId() != "" return .Ok(true)
+        const got = self.Rest().Ok("GET", "https://openidconnect.googleapis.com/v1/userinfo", .None, .None, cancel) else fault { return .Err(fault) }
+        const r = got.Clone()
+        const sub = RestStr(r.Object(), "sub", "")
+        if sub != "" {
+            self.base.SetSelfId("users/" + sub)
+        }
+        .Ok(true)
+    }
+
+    fn DirectTitle(self, space String, cancel streams.Cancellable) String {
+        if self.Names().Has(space) return cells.OrEmpty(self.Names().Get(space))
+        var title = i18n.TrIn("singularity-messages", "Direct Message")
+        var failure Option<values.Fault> = .None
+        while true {
+            const got = self.Rest().Ok("GET", self.BaseUrl() + space + "/members?pageSize=10", .None, .None, cancel) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const r = got.Clone()
+            for n in r.ArrayMember("memberships").GetElements().Items() {
+                const member = RestObj(n.GetObject(), "member")
+                if member.IsNull() || RestStr(member, "name", "") == self.base.SelfId() continue
+                const dn = RestStr(member, "displayName", "")
+                if dn != "" {
+                    title = strings.Copy(dn)
+                    break
+                }
+            }
+            break
+        }
+        self.Names().Set(strings.Copy(space), strings.Copy(title))
+        return title
+    }
+
+    fn Conversations(self, cancel streams.Cancellable) Result<cells.List<messaging.Conversation>, values.Fault> {
+        const done = self.EnsureSelf(cancel) else fault { return .Err(fault) }
+        discard done
+        const list = cells.Handles<messaging.Conversation>()
+        var token = ""
+        while true {
+            const url = self.BaseUrl() + "spaces?pageSize=100" + ("&pageToken=" + platform.UriEscape(token, "", false) if token != "" else "")
+            const got = self.Rest().Ok("GET", url, .None, .None, cancel) else fault { return .Err(fault) }
+            const r = got.Clone()
+            for n in r.ArrayMember("spaces").GetElements().Items() {
+                const o = n.GetObject()
+                const c = messaging.NewConversation()
+                c.SetIdValue(RestStr(o, "name", ""))
+                const typeValue = RestStr(o, "spaceType", RestStr(o, "type", ""))
+                c.SetKind(messaging.ConversationKind.Direct if typeValue == "DIRECT_MESSAGE" || typeValue == "DM" else (messaging.ConversationKind.Channel if typeValue == "SPACE" else messaging.ConversationKind.Group))
+                c.SetTitle(RestStr(o, "displayName", ""))
+                if c.Title() == "" {
+                    c.SetTitle(self.DirectTitle(c.IdValue(), cancel))
+                }
+                c.SetActivity(GoogleChatChannelTimeOf(o, "lastActiveTime"))
+                list.Add(c.Clone())
+            }
+            token = RestStr(r.Object(), "nextPageToken", "")
+            if !(token != "" && list.Size() < 500) break
+        }
+        self.FillReadState(list, cancel)
+        return .Ok(list)
+    }
+
+    fn FillReadState(self, list cells.List<messaging.Conversation>, cancel streams.Cancellable) void {
+        for c in list.Items() {
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = self.Rest().Ok("GET", self.BaseUrl() + "users/me/" + c.IdValue() + "/spaceReadState", .None, .None, cancel) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const r = got.Clone()
+                const read = GoogleChatChannelTimeOf(r.Object(), "lastReadTime")
+                c.SetUnread(1 if c.Activity() > read && read > 0 else 0)
+                break
+            }
+        }
+    }
+
+    fn Parse(self, o jsondoc.Object, conversation String) messaging.Message {
+        const m = messaging.NewMessage()
+        m.SetIdValue(RestStr(o, "name", ""))
+        m.SetConversation(strings.Copy(conversation))
+        const sender = RestObj(o, "sender")
+        if !sender.IsNull() {
+            m.SetAuthorId(RestStr(sender, "name", ""))
+            m.SetAuthorName(RestStr(sender, "displayName", m.AuthorId()))
+        }
+        m.SetOutgoing(m.AuthorId() != "" && m.AuthorId() == self.base.SelfId())
+        m.SetTime(GoogleChatChannelTimeOf(o, "createTime"))
+        m.SetText(RestStr(o, "text", RestStr(o, "argumentText", "")))
+        m.SetDeleted(RestStr(o, "deleteTime", "") != "")
+        m.SetEdited(RestStr(o, "lastUpdateTime", "") != "" && RestStr(o, "lastUpdateTime", "") != RestStr(o, "createTime", ""))
+        self.UpdateTimes().Set(m.IdValue(), RestStr(o, "lastUpdateTime", RestStr(o, "createTime", "")))
+        const quoted = RestObj(o, "quotedMessageMetadata")
+        if !quoted.IsNull() {
+            m.SetReplyTo(RestStr(quoted, "name", ""))
+        }
+        for n in RestArr(o, "attachment").GetElements().Items() {
+            const at = n.GetObject()
+            const a = messaging.NewAttachment()
+            a.SetName(RestStr(at, "contentName", ""))
+            a.SetMime(RestStr(at, "contentType", ""))
+            a.SetUrl(RestStr(at, "downloadUri", ""))
+            const dataRef = RestObj(at, "attachmentDataRef")
+            if !dataRef.IsNull() && RestStr(dataRef, "resourceName", "") != "" {
+                a.SetUrl("https://chat.googleapis.com/v1/media/" + RestStr(dataRef, "resourceName", "") + "?alt=media")
+            }
+            m.Attachments().Add(a.Clone())
+        }
+        for n2 in RestArr(o, "emojiReactionSummaries").GetElements().Items() {
+            const s = n2.GetObject()
+            const emoji = RestObj(s, "emoji")
+            if emoji.IsNull() continue
+            const u = RestStr(emoji, "unicode", "")
+            if u != "" {
+                m.Reactions().Set(strings.Copy(u), values.IntOfI64(RestNum(s, "reactionCount", 1)))
+            }
+        }
+        return m
+    }
+
+    fn Messages(self, conversation String, after Option<String>, limit i32, cancel streams.Cancellable) Result<cells.List<messaging.Message>, values.Fault> {
+        const done = self.EnsureSelf(cancel) else fault { return .Err(fault) }
+        discard done
+        const q = cells.TextTable()
+        q.Set("pageSize", format.I32(numeric.ClampInt(limit, 1, 100)))
+        q.Set("orderBy", "createTime desc")
+        q.Set("showDeleted", "true")
+        if !after.IsNone() && !cells.IsText(after, "") && self.UpdateTimes().Has(cells.OrEmpty(after)) {
+            q.Set("filter", "createTime > \"" + cells.OrEmpty(self.UpdateTimes().Get(cells.OrEmpty(after))) + "\"")
+        }
+        const got = self.Rest().Ok("GET", RestQuery(self.BaseUrl() + conversation + "/messages", q), .None, .None, cancel) else fault { return .Err(fault) }
+        const r = got.Clone()
+        const items = r.ArrayMember("messages").GetElements()
+        const list = cells.Handles<messaging.Message>()
+        for i in range(items.Size() - 1, 0 - 1, -1) {
+            list.Add(self.Parse(items.At(i).GetObject(), conversation))
+        }
+        return .Ok(list)
+    }
+
+    fn MessageBody(self, text String, replyTo Option<String>) jsondoc.Object {
+        const body = jsondoc.NewObject()
+        body.SetStringMember("text", text)
+        if !replyTo.IsNone() && !cells.IsText(replyTo, "") && self.UpdateTimes().Has(cells.OrEmpty(replyTo)) {
+            const q = jsondoc.NewObject()
+            q.SetStringMember("name", cells.OrEmpty(replyTo))
+            q.SetStringMember("lastUpdateTime", cells.OrEmpty(self.UpdateTimes().Get(cells.OrEmpty(replyTo))))
+            body.SetObjectMember("quotedMessageMetadata", q)
+        }
+        return body
+    }
+
+    fn Send(self, conversation String, text String, replyTo Option<String>, cancel streams.Cancellable) Result<messaging.Message, values.Fault> {
+        const done = self.EnsureSelf(cancel) else fault { return .Err(fault) }
+        discard done
+        const got = self.Rest().Json("POST", self.BaseUrl() + conversation + "/messages", self.MessageBody(text, replyTo), cancel) else fault { return .Err(fault) }
+        const r = got.Clone()
+        return .Ok(self.Parse(r.Object(), conversation))
+    }
+
+    fn MarkRead(self, conversation String, message String, cancel streams.Cancellable) Result<bool, values.Fault> {
+        const body = jsondoc.NewObject()
+        body.SetStringMember("lastReadTime", platform.DateTimeNowUtc().FormatIso8601())
+        const got = self.Rest().Json("PATCH", self.BaseUrl() + "users/me/" + conversation + "/spaceReadState?updateMask=lastReadTime", body, cancel) else fault { return .Err(fault) }
+        .Ok(true)
+    }
+
+    fn Edit(self, conversation String, message String, text String, cancel streams.Cancellable) Result<bool, values.Fault> {
+        const body = jsondoc.NewObject()
+        body.SetStringMember("text", text)
+        const got = self.Rest().Json("PATCH", self.BaseUrl() + message + "?updateMask=text", body, cancel) else fault { return .Err(fault) }
+        .Ok(true)
+    }
+
+    fn Remove(self, conversation String, message String, cancel streams.Cancellable) Result<bool, values.Fault> {
+        const got = self.Rest().Ok("DELETE", self.BaseUrl() + message, .None, .None, cancel) else fault { return .Err(fault) }
+        .Ok(true)
+    }
+
+    fn React(self, conversation String, message String, emoji String, add bool, cancel streams.Cancellable) Result<bool, values.Fault> {
+        if add {
+            const e = jsondoc.NewObject()
+            e.SetStringMember("unicode", emoji)
+            const body = jsondoc.NewObject()
+            body.SetObjectMember("emoji", e)
+            const got = self.Rest().Json("POST", self.BaseUrl() + message + "/reactions", body, cancel) else fault { return .Err(fault) }
+            return .Ok(true)
+        }
+        const done = self.EnsureSelf(cancel) else fault { return .Err(fault) }
+        discard done
+        const filter = "emoji.unicode = \"" + emoji + "\" AND user.name = \"" + self.base.SelfId() + "\""
+        const got = self.Rest().Ok("GET", self.BaseUrl() + message + "/reactions?filter=" + platform.UriEscape(filter, "", false), .None, .None, cancel) else fault { return .Err(fault) }
+        const r = got.Clone()
+        for n in r.ArrayMember("reactions").GetElements().Items() {
+            const got2 = self.Rest().Ok("DELETE", self.BaseUrl() + RestStr(n.GetObject(), "name", ""), .None, .None, cancel) else fault { return .Err(fault) }
+        }
+        .Ok(true)
+    }
+
+    fn Start(self, peer String, cancel streams.Cancellable) Result<String, values.Fault> {
+        const user = strings.Copy(peer) if strings.StartsWith(peer, "users/") else "users/" + peer
+        const got = self.Rest().Call("GET", self.BaseUrl() + "spaces:findDirectMessage?name=" + platform.UriEscape(user, "", false), .None, .None, cancel) else fault { return .Err(fault) }
+        const found = got.Clone()
+        if found.Status() == 200 && RestStr(found.Object(), "name", "") != "" return .Ok(RestStr(found.Object(), "name", ""))
+        const space = jsondoc.NewObject()
+        space.SetStringMember("spaceType", "DIRECT_MESSAGE")
+        const member = jsondoc.NewObject()
+        member.SetStringMember("name", user)
+        member.SetStringMember("type", "HUMAN")
+        const membership = jsondoc.NewObject()
+        membership.SetObjectMember("member", member)
+        const memberships = jsondoc.NewArray()
+        memberships.AddObjectElement(membership)
+        const body = jsondoc.NewObject()
+        body.SetObjectMember("space", space)
+        body.SetArrayMember("memberships", memberships)
+        const got2 = self.Rest().Json("POST", self.BaseUrl() + "spaces:setup", body, cancel) else fault { return .Err(fault) }
+        const r = got2.Clone()
+        return .Ok(RestStr(r.Object(), "name", ""))
+    }
+
+    fn Download(self, attachment messaging.Attachment, cancel streams.Cancellable) Result<values.Octets, values.Fault> {
+        if attachment.Url() == "" return .Ok(values.NoOctets())
+        const got = self.Rest().Http().Send("GET", attachment.Url(), .None, values.NoOctets(), cells.NullMap<String, String>(), cancel) else fault { return .Err(fault) }
+        const r = got.Clone()
+        return .Ok(r.Body() if r.Ok() else values.NoOctets())
+    }
+}
+
+fn NoGoogleChatChannel() GoogleChatChannel { GoogleChatChannel { base = messaging.NoChannel() cell = cells.NullCell<googleChatChannelData>() } }
+
+fn googleChatChannelFields() googleChatChannelData {
+
+    googleChatChannelData {
+        rest = NoRest()
+        baseUrl = ""
+        names = cells.TextTable()
+        updateTimes = cells.TextTable()
+    }
+}
+
+fn freshGoogleChatChannel() GoogleChatChannel {
+    const cell0 = cells.NewCell(googleChatChannelFields())
+    GoogleChatChannel { base = messaging.FreshChannel() cell = cell0 }
+}
+
+struct weakGoogleChatChannel {
+    base messaging.WeakChannel
+    cell cells.Cell<googleChatChannelData>
+
+    fn Clone(self) weakGoogleChatChannel { weakGoogleChatChannel { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Get(self) GoogleChatChannel { GoogleChatChannel { base = self.base.Get() cell = self.cell.Clone() } }
+}
+
+fn weakGoogleChatChannelOf(channel GoogleChatChannel) weakGoogleChatChannel { weakGoogleChatChannel { base = channel.base.Weak() cell = channel.cell.Clone() } }
+
+/// Gives the channel its own operations, which do not keep it alive.
+fn implementGoogleChatChannel(channel GoogleChatChannel) void {
+    const owner = weakGoogleChatChannelOf(channel)
+    const owner2 = weakGoogleChatChannelOf(channel)
+    const owner3 = weakGoogleChatChannelOf(channel)
+    var actions = messaging.NewChannelActions(
+        fn(cancel streams.Cancellable) Result<cells.List<messaging.Conversation>, values.Fault> capture($owner) { owner.Get().Conversations(cancel) },
+        fn(conversation String, after Option<String>, limit i32, cancel streams.Cancellable) Result<cells.List<messaging.Message>, values.Fault> capture($owner2) { owner2.Get().Messages(conversation, after, limit, cancel) },
+        fn(conversation String, text String, replyTo Option<String>, cancel streams.Cancellable) Result<messaging.Message, values.Fault> capture($owner3) { owner3.Get().Send(conversation, text, replyTo, cancel) }
+    )
+    const owner4 = weakGoogleChatChannelOf(channel)
+    actions.MarkRead = .Some(fn(conversation String, message String, cancel streams.Cancellable) Result<bool, values.Fault> capture($owner4) { owner4.Get().MarkRead(conversation, message, cancel) })
+    const owner5 = weakGoogleChatChannelOf(channel)
+    actions.Edit = .Some(fn(conversation String, message String, text String, cancel streams.Cancellable) Result<bool, values.Fault> capture($owner5) { owner5.Get().Edit(conversation, message, text, cancel) })
+    const owner6 = weakGoogleChatChannelOf(channel)
+    actions.Remove = .Some(fn(conversation String, message String, cancel streams.Cancellable) Result<bool, values.Fault> capture($owner6) { owner6.Get().Remove(conversation, message, cancel) })
+    const owner7 = weakGoogleChatChannelOf(channel)
+    actions.React = .Some(fn(conversation String, message String, emoji String, add bool, cancel streams.Cancellable) Result<bool, values.Fault> capture($owner7) { owner7.Get().React(conversation, message, emoji, add, cancel) })
+    const owner8 = weakGoogleChatChannelOf(channel)
+    actions.Start = .Some(fn(peer String, cancel streams.Cancellable) Result<String, values.Fault> capture($owner8) { owner8.Get().Start(peer, cancel) })
+    const owner9 = weakGoogleChatChannelOf(channel)
+    actions.Download = .Some(fn(attachment messaging.Attachment, cancel streams.Cancellable) Result<values.Octets, values.Fault> capture($owner9) { owner9.Get().Download(attachment, cancel) })
+    channel.base.Implement($actions)
+}
+
+fn NewGoogleChatChannel(account sinty.Account) GoogleChatChannel {
+    const made = freshGoogleChatChannel()
+    implementGoogleChatChannel(made)
+    made.base.SetIdValue("google-chat:" + account.Id())
+    made.base.SetProviderId("google-chat")
+    made.base.SetAccountId(account.Id())
+    made.base.SetTitle(account.DisplayName())
+    made.base.SetIconName("singularity-account-google-symbolic")
+    made.SetBaseUrl(cells.Or(account.GetEndpoint("google-chat"), "https://chat.googleapis.com/v1/"))
+    made.base.SetFeatures((((((1 | 2) | 4) | 8) | 16) | 32) | 64)
+    made.base.SetRealtime(messaging.Realtime.Poll)
+    made.base.SetPollSeconds(20)
+    made.SetRest(NewRest(account))
+    made
+}
+
+fn GoogleChatChannelTimeOf(o jsondoc.Object, member String) i64 {
+    return RestIsoTime(RestStr(o, member, ""))
+}

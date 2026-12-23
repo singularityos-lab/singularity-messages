@@ -1,0 +1,540 @@
+package main
+
+import sinty.appcore
+import sinty.cells
+import sinty.fibers
+import sinty.i18n
+import sinty.messaging
+import sinty.platform
+import sinty.streams
+import sinty.values
+import std.text as strings
+
+struct notificationActivatedData {
+    run fn(String) void
+}
+
+struct NotificationActivated implements cells.Handle<NotificationActivated> {
+    cell cells.Cell<notificationActivatedData>
+
+    fn Clone(self) NotificationActivated { NotificationActivated { cell = self.cell.Clone() } }
+
+    fn Same(self, other NotificationActivated) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, actionValue String) void { self.cell.With(fn(data notificationActivatedData) void capture(actionValue) { runNotificationActivated(data.run, actionValue) }) }
+}
+
+fn NoNotificationActivated() NotificationActivated { NotificationActivated { cell = cells.NullCell<notificationActivatedData>() } }
+
+fn NewNotificationActivated($run fn(String) void) NotificationActivated { NotificationActivated { cell = cells.NewCell<notificationActivatedData>(notificationActivatedData { run = run }) } }
+
+fn runNotificationActivated(call fn(String) void, actionValue String) void { call(actionValue) }
+
+struct notificationRepliedData {
+    run fn(String) void
+}
+
+struct NotificationReplied implements cells.Handle<NotificationReplied> {
+    cell cells.Cell<notificationRepliedData>
+
+    fn Clone(self) NotificationReplied { NotificationReplied { cell = self.cell.Clone() } }
+
+    fn Same(self, other NotificationReplied) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Call(self, text String) void { self.cell.With(fn(data notificationRepliedData) void capture(text) { runNotificationReplied(data.run, text) }) }
+}
+
+fn NoNotificationReplied() NotificationReplied { NotificationReplied { cell = cells.NullCell<notificationRepliedData>() } }
+
+fn NewNotificationReplied($run fn(String) void) NotificationReplied { NotificationReplied { cell = cells.NewCell<notificationRepliedData>(notificationRepliedData { run = run }) } }
+
+fn runNotificationReplied(call fn(String) void, text String) void { call(text) }
+
+struct avatarsData {
+    dir String
+    pending cells.Set<String>
+    missing cells.Set<String>
+    composing cells.Set<String>
+    checked cells.Map<String, i64>
+    readyEvent cells.Signal<String>
+}
+
+struct Avatars implements cells.Handle<Avatars> {
+    cell cells.Cell<avatarsData>
+
+    fn Clone(self) Avatars { Avatars { cell = self.cell.Clone() } }
+
+    fn Same(self, other Avatars) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Dir(self) String { cells.Read(self.cell, fn(data avatarsData) String { strings.Copy(data.dir) }) }
+
+    fn SetDir(self, value String) void { self.cell.Edit(fn(&data avatarsData) void capture(value) { data.dir = strings.Copy(value) }) }
+
+    fn Pending(self) cells.Set<String> { cells.Read(self.cell, fn(data avatarsData) cells.Set<String> { data.pending.Clone() }) }
+
+    fn SetPending(self, value cells.Set<String>) void { self.cell.Edit(fn(&data avatarsData) void capture(value) { data.pending = value.Clone() }) }
+
+    fn Missing(self) cells.Set<String> { cells.Read(self.cell, fn(data avatarsData) cells.Set<String> { data.missing.Clone() }) }
+
+    fn SetMissing(self, value cells.Set<String>) void { self.cell.Edit(fn(&data avatarsData) void capture(value) { data.missing = value.Clone() }) }
+
+    fn Composing(self) cells.Set<String> { cells.Read(self.cell, fn(data avatarsData) cells.Set<String> { data.composing.Clone() }) }
+
+    fn SetComposing(self, value cells.Set<String>) void { self.cell.Edit(fn(&data avatarsData) void capture(value) { data.composing = value.Clone() }) }
+
+    fn Checked(self) cells.Map<String, i64> { cells.Read(self.cell, fn(data avatarsData) cells.Map<String, i64> { data.checked.Clone() }) }
+
+    fn SetChecked(self, value cells.Map<String, i64>) void { self.cell.Edit(fn(&data avatarsData) void capture(value) { data.checked = value.Clone() }) }
+
+    fn OnReady(self, $handler fn(String) void) u64 { cells.Read(self.cell, fn(data avatarsData) cells.Signal<String> { data.readyEvent.Clone() }).Connect($handler) }
+
+    fn EmitReady(self, key String) void { cells.Read(self.cell, fn(data avatarsData) cells.Signal<String> { data.readyEvent.Clone() }).Emit(key) }
+
+    fn ForgetReady(self, id u64) void { cells.Read(self.cell, fn(data avatarsData) cells.Signal<String> { data.readyEvent.Clone() }).Disconnect(id) }
+
+    fn DisconnectHandler(self, id u64) void {
+        cells.Read(self.cell, fn(data avatarsData) cells.Signal<String> { data.readyEvent.Clone() }).Disconnect(id)
+    }
+
+    fn PathFor(self, url String) String {
+        return values.JoinPath([self.Dir(), StoreSafe(url) + ".img"])
+    }
+
+    fn LookupAuthor(self, ch messaging.Channel, authorId String) Option<String> {
+        var url = ""
+        const teams = ch.AsTeamsChannel()
+        if !teams.IsNull() {
+            url = teams.PhotoUrl(authorId)
+        }
+        const talk = ch.AsTalkChannel()
+        if !talk.IsNull() {
+            url = talk.AvatarOf(authorId)
+        }
+        return self.LookupUrl(ch, url, AvatarsAuthorKey(ch)) if url != "" else .None
+    }
+
+    fn Lookup(self, ch messaging.Channel, c messaging.Conversation) Option<String> {
+        if c.AvatarUrl() == "" return .None
+        return self.LookupUrl(ch, c.AvatarUrl(), EngineKeyOf(ch.IdValue(), c.IdValue()))
+    }
+
+    fn LookupGroup(self, ch messaging.Channel, url String, key String) Option<String> {
+        const groupPath = self.PathFor(url)
+        const fresh = values.ValueOr<i64>(self.Checked().Get(groupPath), 0)
+        if !values.IsGap(fresh) && values.MonotonicMicros() - fresh < AvatarsRecheck() return .Some(strings.Copy(groupPath))
+        const paths = values.NewVar<cells.List<String>>(cells.Texts(), fn(value cells.List<String>) cells.List<String> { value.Clone() })
+        var newest i64 = 0
+        for part in cells.Split(cells.Substring(url, cells.Length(GroupAvatarPrefix()), -1), "\n", 0).Items() {
+            if part == "" continue
+            const p = self.LookupUrl(ch, part, key)
+            if p.IsNone() continue
+            paths.Get().Add(cells.OrEmpty(p))
+            newest = values.MaxLong(newest, AvatarsModified(cells.OrEmpty(p)))
+        }
+        if paths.Get().Size() == 0 return .None
+        if paths.Get().Size() == 1 return .Some(paths.Get().At(0))
+        const path = strings.Copy(groupPath)
+        if values.FileExists(path) && AvatarsModified(path) >= newest {
+            self.Checked().Set(strings.Copy(path), values.MonotonicMicros())
+            return .Some(strings.Copy(path))
+        }
+        const owner = self.Clone()
+        const paths2 = paths.Clone()
+        const path2 = strings.Copy(path)
+        const key2 = strings.Copy(key)
+        fibers.Start(fn() void capture($owner, $paths2, $path2, $key2) {
+            owner.Compose(paths2.Get(), path2, key2)
+        })
+        return .Some(paths.Get().At(0))
+    }
+
+    fn Compose(self, paths cells.List<String>, path String, key String) void {
+        if self.Composing().Has(path) return
+        discard self.Composing().Add(strings.Copy(path))
+        const parts = paths.Copy()
+        var failure Option<values.Fault> = .None
+        while true {
+            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_notifier:73", "function Singularity.Async.run")
+            discard self.Checked().Unset(path)
+            self.EmitReady(key)
+            break
+        }
+        discard self.Composing().Remove(path)
+    }
+
+    fn LookupUrl(self, ch messaging.Channel, url String, key String) Option<String> {
+        if strings.StartsWith(url, GroupAvatarPrefix()) return self.LookupGroup(ch, url, key)
+        const path = self.PathFor(url)
+        const now = values.MonotonicMicros()
+        const seen = values.ValueOr<i64>(self.Checked().Get(path), 0)
+        if !values.IsGap(seen) && now - seen < AvatarsRecheck() return .Some(strings.Copy(path))
+        if values.FileExists(path) {
+            self.Checked().Set(strings.Copy(path), now)
+            var failure Option<values.Fault> = .None
+            while true {
+                const got = platform.QueryInfo(platform.FileForPath(path), true) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                const info = got.Clone()
+                const mod = info.GetModificationDateTime()
+                if !mod.IsNull() && platform.DateTimeNowUtc().Difference(mod) > AvatarsMaxAge() {
+                    const owner = self.Clone()
+                    const ch2 = ch.Clone()
+                    const url2 = strings.Copy(url)
+                    const key2 = strings.Copy(key)
+                    fibers.Start(fn() void capture($owner, $ch2, $url2, $key2) {
+                        owner.Fetch(ch2, url2, key2)
+                    })
+                }
+                break
+            }
+            return .Some(strings.Copy(path))
+        }
+        const owner = self.Clone()
+        const ch2 = ch.Clone()
+        const url2 = strings.Copy(url)
+        const key2 = strings.Copy(key)
+        fibers.Start(fn() void capture($owner, $ch2, $url2, $key2) {
+            owner.Fetch(ch2, url2, key2)
+        })
+        return .None
+    }
+
+    fn Fetch(self, ch messaging.Channel, url String, key String) void {
+        if self.Pending().Has(url) || self.Missing().Has(url) return
+        discard self.Pending().Add(strings.Copy(url))
+        var failure Option<values.Fault> = .None
+        while true {
+            const a = messaging.NewAttachment()
+            a.SetUrl(strings.Copy(url))
+            const got = ch.Download(a, streams.NoCancellable()) else fault {
+                failure = .Some(fault)
+                break
+            }
+            const bytes = got.Clone()
+            if !bytes.IsNull() && bytes.Size() > 0 {
+                const done = values.WriteFile(self.PathFor(url), bytes) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                discard done
+                self.EmitReady(key)
+            } else {
+                discard self.Missing().Add(strings.Copy(url))
+            }
+            break
+        }
+        match failure {
+            Some(e): {
+                discard self.Missing().Add(strings.Copy(url))
+            }
+            None: {}
+        }
+        discard self.Pending().Remove(url)
+    }
+}
+
+fn NoAvatars() Avatars { Avatars { cell = cells.NullCell<avatarsData>() } }
+
+fn avatarsFields() avatarsData {
+
+    avatarsData {
+        dir = ""
+        pending = cells.TextSet()
+        missing = cells.TextSet()
+        composing = cells.TextSet()
+        checked = cells.TextMap<i64>(fn(value i64) i64 { value })
+        readyEvent = cells.NewSignal<String>()
+    }
+}
+
+fn freshAvatars() Avatars {
+
+    Avatars { cell = cells.NewCell(avatarsFields()) }
+}
+
+fn NewAvatars(store Store) Avatars {
+    const made = freshAvatars()
+    made.SetDir(values.JoinPath([store.CacheDir(), "avatars"]))
+    discard values.MakeDirectories(made.Dir())
+    made
+}
+
+fn AvatarsMaxAge() i64 { i64.From(3) * 86400000000 }
+
+fn AvatarsRecheck() i64 { i64.From(60) * 1000000 }
+
+fn AvatarsAuthorKey(ch messaging.Channel) String {
+    return "author\n" + ch.IdValue()
+}
+
+fn AvatarsModified(path String) i64 {
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = platform.QueryInfo(platform.FileForPath(path), true) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const info = got.Clone()
+        return values.LongOfU64(info.GetAttributeUint64("time::modified"))
+    }
+    match failure {
+        Some(e): {
+            return 0
+        }
+        None: {}
+    }
+    panic("not reached")
+}
+
+struct handlersData {
+    onAction NotificationActivated
+    onReply NotificationReplied
+    key String
+}
+
+struct Handlers implements cells.Handle<Handlers> {
+    cell cells.Cell<handlersData>
+
+    fn Clone(self) Handlers { Handlers { cell = self.cell.Clone() } }
+
+    fn Same(self, other Handlers) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn OnAction(self) NotificationActivated { cells.Read(self.cell, fn(data handlersData) NotificationActivated { data.onAction.Clone() }) }
+
+    fn SetOnAction(self, value NotificationActivated) void { self.cell.Edit(fn(&data handlersData) void capture(value) { data.onAction = value.Clone() }) }
+
+    fn OnReply(self) NotificationReplied { cells.Read(self.cell, fn(data handlersData) NotificationReplied { data.onReply.Clone() }) }
+
+    fn SetOnReply(self, value NotificationReplied) void { self.cell.Edit(fn(&data handlersData) void capture(value) { data.onReply = value.Clone() }) }
+
+    fn Key(self) String { cells.Read(self.cell, fn(data handlersData) String { strings.Copy(data.key) }) }
+
+    fn SetKey(self, value String) void { self.cell.Edit(fn(&data handlersData) void capture(value) { data.key = strings.Copy(value) }) }
+}
+
+fn NoHandlers() Handlers { Handlers { cell = cells.NullCell<handlersData>() } }
+
+fn handlersFields() handlersData {
+
+    handlersData {
+        onAction = NoNotificationActivated()
+        onReply = NoNotificationReplied()
+        key = ""
+    }
+}
+
+fn freshHandlers() Handlers {
+
+    Handlers { cell = cells.NewCell(handlersFields()) }
+}
+
+fn NewHandlers() Handlers {
+    const made = freshHandlers()
+    made
+}
+
+struct notifierData {
+    bus Unported_GLib_DBusConnection_
+    handlers cells.Map<u32, Handlers>
+    byKey cells.Map<String, u32>
+    lines cells.Map<String, cells.List<String>>
+}
+
+struct Notifier implements cells.Handle<Notifier> {
+    cell cells.Cell<notifierData>
+
+    fn Clone(self) Notifier { Notifier { cell = self.cell.Clone() } }
+
+    fn Same(self, other Notifier) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn BusValue(self) Unported_GLib_DBusConnection_ { cells.Read(self.cell, fn(data notifierData) Unported_GLib_DBusConnection_ { data.bus }) }
+
+    fn SetBusValue(self, value Unported_GLib_DBusConnection_) void { self.cell.Edit(fn(&data notifierData) void capture(value) { data.bus = value }) }
+
+    fn Handlers(self) cells.Map<u32, Handlers> { cells.Read(self.cell, fn(data notifierData) cells.Map<u32, Handlers> { data.handlers.Clone() }) }
+
+    fn SetHandlers(self, value cells.Map<u32, Handlers>) void { self.cell.Edit(fn(&data notifierData) void capture(value) { data.handlers = value.Clone() }) }
+
+    fn ByKey(self) cells.Map<String, u32> { cells.Read(self.cell, fn(data notifierData) cells.Map<String, u32> { data.byKey.Clone() }) }
+
+    fn SetByKey(self, value cells.Map<String, u32>) void { self.cell.Edit(fn(&data notifierData) void capture(value) { data.byKey = value.Clone() }) }
+
+    fn Lines(self) cells.Map<String, cells.List<String>> { cells.Read(self.cell, fn(data notifierData) cells.Map<String, cells.List<String>> { data.lines.Clone() }) }
+
+    fn SetLines(self, value cells.Map<String, cells.List<String>>) void { self.cell.Edit(fn(&data notifierData) void capture(value) { data.lines = value.Clone() }) }
+
+    fn OnSignal(self, conn Unported_GLib_DBusConnection, sender Option<String>, path String, iface String, name String, parameters appcore.Variant) void {
+        if name == "ActionInvoked" {
+            var id u32 = 0
+            var key Option<String> = .None
+            id = parameters.GetChildValue(0).GetUint32()
+            key = .Some(parameters.GetChildValue(1).GetString())
+            const h = values.ValueOr<Handlers>(self.Handlers().Get(id), NoHandlers())
+            if !h.IsNull() && !h.OnAction().IsNull() {
+                h.OnAction().Call(cells.OrEmpty(key))
+            }
+        } else {
+            if name == "NotificationReplied" {
+                var id u32 = 0
+                var text Option<String> = .None
+                id = parameters.GetChildValue(0).GetUint32()
+                text = .Some(parameters.GetChildValue(1).GetString())
+                const h = values.ValueOr<Handlers>(self.Handlers().Get(id), NoHandlers())
+                if !h.IsNull() && !h.OnReply().IsNull() {
+                    h.OnReply().Call(cells.OrEmpty(text))
+                }
+            } else {
+                if name == "NotificationClosed" {
+                    var id u32 = 0
+                    var reason u32 = 0
+                    id = parameters.GetChildValue(0).GetUint32()
+                    reason = parameters.GetChildValue(1).GetUint32()
+                    const h = values.ValueOr<Handlers>(self.Handlers().Get(id), NoHandlers())
+                    discard self.Handlers().Unset(id)
+                    if !h.IsNull() && values.ValueOr<u32>(self.ByKey().Get(h.Key()), 0) == id {
+                        discard self.ByKey().Unset(h.Key())
+                        discard self.Lines().Unset(h.Key())
+                    }
+                }
+            }
+        }
+    }
+
+    fn Show(self, key String, summary String, body String, image Option<String>, messageId String, onAction NotificationActivated, onReply NotificationReplied) void {
+        if self.BusValue().IsNone() return
+        var past = values.ValueOr<cells.List<String>>(self.Lines().Get(key), cells.NullList<String>())
+        if past.IsNull() {
+            past = cells.Texts()
+            self.Lines().Set(strings.Copy(key), past.Clone())
+        }
+        past.Add(strings.Copy(body))
+        while past.Size() > 4 {
+            discard past.RemoveAt(0)
+        }
+        const hints = appcore.NewVariantBuilder("a{sv}")
+        hints.AddEntry(appcore.VariantString("desktop-entry"), appcore.VariantVariant(appcore.VariantString("dev.sinty.messages")))
+        hints.AddEntry(appcore.VariantString("category"), appcore.VariantVariant(appcore.VariantString("im.received")))
+        hints.AddEntry(appcore.VariantString("x-kde-reply-placeholder-text"), appcore.VariantVariant(appcore.VariantString(i18n.TrIn("singularity-messages", "Reply"))))
+        if !image.IsNone() {
+            hints.AddEntry(appcore.VariantString("image-path"), appcore.VariantVariant(appcore.VariantString(cells.OrEmpty(image))))
+        }
+        if messageId != "" {
+            hints.AddEntry(appcore.VariantString("x-sinty-message-id"), appcore.VariantVariant(appcore.VariantString(messageId)))
+        }
+        hints.AddEntry(appcore.VariantString("x-sinty-message-text"), appcore.VariantVariant(appcore.VariantString(body)))
+        const actions = cells.TextsOf(["default", i18n.TrIn("singularity-messages", "Open"), "inline-reply", i18n.TrIn("singularity-messages", "Reply"), "read", i18n.TrIn("singularity-messages", "Mark as Read")])
+        const replaces u32 = values.ValueOr<u32>(self.ByKey().Get(key), 0) if self.ByKey().Has(key) else 0
+        var failure Option<values.Fault> = .None
+        while true {
+            const reply = unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_notifier:205", "call GLib.DBusConnection.call on GLib.DBusConnection?")
+            var id u32 = 0
+            id = reply.GetChildValue(0).GetUint32()
+            const h = NewHandlers()
+            h.SetOnAction(onAction.Clone())
+            h.SetOnReply(onReply.Clone())
+            h.SetKey(strings.Copy(key))
+            if replaces != 0 && replaces != id {
+                discard self.Handlers().Unset(replaces)
+            }
+            self.Handlers().Set(id, h.Clone())
+            self.ByKey().Set(strings.Copy(key), id)
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Debug("messages: no notification server: " + e.Message)
+            }
+            None: {}
+        }
+    }
+
+    fn Withdraw(self, key String) void {
+        if self.BusValue().IsNone() || !self.ByKey().Has(key) return
+        const id = values.ValueOr<u32>(self.ByKey().Get(key), 0)
+        discard self.ByKey().Unset(key)
+        discard self.Lines().Unset(key)
+        discard self.Handlers().Unset(id)
+        const owner = self.Clone()
+        fibers.Start(fn() void capture($owner) {
+            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_notifier:228", "call GLib.DBusConnection.call on GLib.DBusConnection?")
+        })
+    }
+
+    fn Badge(self, count i32) void {
+        if self.BusValue().IsNone() return
+        const props = appcore.NewVariantBuilder("a{sv}")
+        props.AddEntry(appcore.VariantString("count"), appcore.VariantVariant(appcore.VariantInt64(i64.From(count))))
+        props.AddEntry(appcore.VariantString("count-visible"), appcore.VariantVariant(appcore.VariantBoolean(count > 0)))
+        var failure Option<values.Fault> = .None
+        while true {
+            unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_notifier:237", "call GLib.DBusConnection.emit_signal on GLib.DBusConnection?")
+            break
+        }
+        match failure {
+            Some(e): {
+                values.Debug("messages: " + e.Message)
+            }
+            None: {}
+        }
+    }
+}
+
+fn NoNotifier() Notifier { Notifier { cell = cells.NullCell<notifierData>() } }
+
+fn notifierFields() notifierData {
+
+    notifierData {
+        bus = .None
+        handlers = cells.UintMap<Handlers>(fn(value Handlers) Handlers { value.Clone() })
+        byKey = cells.TextMap<u32>(fn(value u32) u32 { value })
+        lines = cells.TextMap<cells.List<String>>(fn(value cells.List<String>) cells.List<String> { value.Clone() })
+    }
+}
+
+fn freshNotifier() Notifier {
+
+    Notifier { cell = cells.NewCell(notifierFields()) }
+}
+
+fn NewNotifier() Notifier {
+    const made = freshNotifier()
+    var failure Option<values.Fault> = .None
+    while true {
+        made.SetBusValue(.Some(unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_notifier:153", "function GLib.Bus.get_sync")))
+        unported("_home_mirko_artifacts_singularity-desktop-claude-main_port_lane18_vala_singularity-messages_notifier:154", "call GLib.DBusConnection.signal_subscribe on GLib.DBusConnection?")
+        break
+    }
+    match failure {
+        Some(e): {
+            values.Warn("messages: " + e.Message)
+        }
+        None: {}
+    }
+    made
+}
+
+fn NotifierBus() String { "org.freedesktop.Notifications" }
+
+fn NotifierPath() String { "/org/freedesktop/Notifications" }

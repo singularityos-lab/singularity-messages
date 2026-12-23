@@ -1,0 +1,305 @@
+package main
+
+import sinty
+import sinty.services
+import sinty.cells
+import sinty.i18n
+import sinty.messaging
+import sinty.numeric
+import sinty.streams
+import sinty.values
+import std.format
+import std.text as strings
+
+struct smsProviderData {
+    known cells.Map<String, SmsChannel>
+    modems cells.Map<String, ModemSmsChannel>
+    wired bool
+    listed bool
+}
+
+struct SmsProvider implements cells.Handle<SmsProvider> {
+    base messaging.Provider
+    cell cells.Cell<smsProviderData>
+
+    fn Clone(self) SmsProvider { SmsProvider { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other SmsProvider) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Known(self) cells.Map<String, SmsChannel> { cells.Read(self.cell, fn(data smsProviderData) cells.Map<String, SmsChannel> { data.known.Clone() }) }
+
+    fn SetKnown(self, value cells.Map<String, SmsChannel>) void { self.cell.Edit(fn(&data smsProviderData) void capture(value) { data.known = value.Clone() }) }
+
+    fn Modems(self) cells.Map<String, ModemSmsChannel> { cells.Read(self.cell, fn(data smsProviderData) cells.Map<String, ModemSmsChannel> { data.modems.Clone() }) }
+
+    fn SetModems(self, value cells.Map<String, ModemSmsChannel>) void { self.cell.Edit(fn(&data smsProviderData) void capture(value) { data.modems = value.Clone() }) }
+
+    fn Wired(self) bool { cells.Read(self.cell, fn(data smsProviderData) bool { data.wired }) }
+
+    fn SetWired(self, value bool) void { self.cell.Edit(fn(&data smsProviderData) void capture(value) { data.wired = value }) }
+
+    fn Listed(self) bool { cells.Read(self.cell, fn(data smsProviderData) bool { data.listed }) }
+
+    fn SetListed(self, value bool) void { self.cell.Edit(fn(&data smsProviderData) void capture(value) { data.listed = value }) }
+
+    fn IdValue(self) String {
+        return "sms"
+    }
+
+    fn Name(self) String {
+        return i18n.TrIn("singularity-messages", "Phone (SMS)")
+    }
+
+    fn IconName(self) String {
+        return "phone-symbolic"
+    }
+
+    fn Discover(self) Result<cells.List<messaging.Channel>, values.Fault> {
+        const client = services.NearbyClientDefault()
+        if !self.Wired() {
+            self.SetWired(true)
+            const owner = self.Clone()
+            client.OnChanged(fn() void capture($owner) { owner.base.EmitChannelsChanged() })
+            const owner2 = self.Clone()
+            client.OnConversationsChanged(fn(device String) void capture($owner2) {
+                const ch = values.ValueOr<SmsChannel>(owner2.Known().Get(device), NoSmsChannel())
+                if !ch.IsNull() { ch.OnChanged() }
+            })
+            const owner3 = self.Clone()
+            discard ModemClientGetDefault().OnChanged(fn() void capture($owner3) { owner3.base.EmitChannelsChanged() })
+        }
+        const modem = ModemClientGetDefault()
+        modem.Start()
+        if client.Devices().Len() == 0 && !self.Listed() {
+            self.SetListed(true)
+            refreshNearby()
+        }
+        const list = cells.Handles<messaging.Channel>()
+        const owner = self.Clone()
+        client.Devices().Each(fn(_index i32, d services.NearbyDevice) void capture(owner, list) {
+            if !d.Paired || !d.HasPlugin("sms") || (d.DeviceType != "phone" && d.DeviceType != "tablet") { return }
+            var ch = values.ValueOr<SmsChannel>(owner.Known().Get(d.Id), NoSmsChannel())
+            if ch.IsNull() {
+                ch = NewSmsChannel(d)
+                owner.Known().Set(strings.Copy(d.Id), ch.Clone())
+            }
+            ch.base.SetTitle(d.Name)
+            ch.base.SetAttention(if d.Reachable { "" } else { i18n.Fill1(i18n.TrIn("singularity-messages", "%s is not reachable"), d.Name) })
+            list.Add(ch.base.Clone())
+        })
+        for path in modem.Modems().Items() {
+            var ch = values.ValueOr<ModemSmsChannel>(self.Modems().Get(path), NoModemSmsChannel())
+            if ch.IsNull() {
+                ch = NewModemSmsChannel(path, cells.Or(modem.Labels().Get(path), i18n.TrIn("singularity-messages", "SIM")))
+                self.Modems().Set(strings.Copy(path), ch.Clone())
+            }
+            list.Add(ch.base.Clone())
+        }
+        return .Ok(list)
+    }
+}
+
+fn NoSmsProvider() SmsProvider { SmsProvider { base = messaging.NoProvider() cell = cells.NullCell<smsProviderData>() } }
+
+fn smsProviderFields() smsProviderData {
+
+    smsProviderData {
+        known = cells.TextMap<SmsChannel>(fn(value SmsChannel) SmsChannel { value.Clone() })
+        modems = cells.TextMap<ModemSmsChannel>(fn(value ModemSmsChannel) ModemSmsChannel { value.Clone() })
+        wired = false
+        listed = false
+    }
+}
+
+fn freshSmsProvider() SmsProvider {
+    const cell0 = cells.NewCell(smsProviderFields())
+    SmsProvider { base = messaging.FreshProvider() cell = cell0 }
+}
+
+/// Gives the provider its name and the way it finds channels.
+fn implementSmsProvider(provider SmsProvider) void {
+    const weak = provider.base.Weak()
+    const cell = provider.cell.Clone()
+    provider.base.Implement(provider.IdValue(), provider.Name(), provider.IconName(), fn() Result<cells.List<messaging.Channel>, values.Fault> capture($weak, $cell) {
+        SmsProvider { base = weak.Get() cell = cell.Clone() }.Discover()
+    })
+}
+
+fn NewSmsProvider() SmsProvider {
+    const made = freshSmsProvider()
+    implementSmsProvider(made)
+    made
+}
+
+struct smsChannelData {
+    device String
+    addresses cells.Map<String, String>
+    requested bool
+}
+
+struct SmsChannel implements cells.Handle<SmsChannel> {
+    base messaging.Channel
+    cell cells.Cell<smsChannelData>
+
+    fn Clone(self) SmsChannel { SmsChannel { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Same(self, other SmsChannel) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Device(self) String { cells.Read(self.cell, fn(data smsChannelData) String { strings.Copy(data.device) }) }
+
+    fn SetDevice(self, value String) void { self.cell.Edit(fn(&data smsChannelData) void capture(value) { data.device = strings.Copy(value) }) }
+
+    fn Addresses(self) cells.Map<String, String> { cells.Read(self.cell, fn(data smsChannelData) cells.Map<String, String> { data.addresses.Clone() }) }
+
+    fn SetAddresses(self, value cells.Map<String, String>) void { self.cell.Edit(fn(&data smsChannelData) void capture(value) { data.addresses = value.Clone() }) }
+
+    fn Requested(self) bool { cells.Read(self.cell, fn(data smsChannelData) bool { data.requested }) }
+
+    fn SetRequested(self, value bool) void { self.cell.Edit(fn(&data smsChannelData) void capture(value) { data.requested = value }) }
+
+    fn OnChanged(self) void {
+        self.base.EmitConversationsChanged()
+    }
+
+    fn Conversations(self, cancel streams.Cancellable) Result<cells.List<messaging.Conversation>, values.Fault> {
+        if !self.Requested() {
+            self.SetRequested(true)
+            nearbySimple("RequestConversations", sinty.VariantTuple1(sinty.VariantText(self.Device())))
+        }
+        const list = cells.Handles<messaging.Conversation>()
+        for v in nearbyList("GetConversations", sinty.VariantTuple1(sinty.VariantText(self.Device()))).Items() {
+            const c = messaging.NewConversation()
+            c.SetIdValue(format.I64(services.NearbyIntOf(v, "thread")))
+            const address = services.NearbyTextOf(v, "address", "")
+            self.Addresses().Set(c.IdValue(), SmsChannelFirstAddress(address))
+            c.SetPeer(cells.OrEmpty(self.Addresses().Get(c.IdValue())))
+            c.SetTitle(strings.Copy(address))
+            c.SetKind(messaging.ConversationKind.Group if strings.Contains(address, ",") else messaging.ConversationKind.Direct)
+            c.SetActivity(SmsChannelSeconds(services.NearbyIntOf(v, "date")))
+            c.SetLastPreview(values.Replaced(services.NearbyTextOf(v, "body", ""), "\n", " "))
+            c.SetUnread(0 if services.NearbyFlagOf(v, "read") else 1)
+            if services.NearbyFlagOf(v, "outgoing") {
+                c.SetLastAuthor(i18n.TrIn("singularity-messages", "You"))
+            }
+            list.Add(c.Clone())
+        }
+        return .Ok(list)
+    }
+
+    fn Messages(self, conversation String, after Option<String>, limit i32, cancel streams.Cancellable) Result<cells.List<messaging.Message>, values.Fault> {
+        const thread = numeric.ParseInt64(conversation)
+        const items = nearbyList("GetMessages", sinty.VariantTuple2(sinty.VariantText(self.Device()), sinty.VariantInt64(thread)))
+        if items.Size() == 0 {
+            nearbySimple("RequestConversation", sinty.VariantTuple2(sinty.VariantText(self.Device()), sinty.VariantInt64(thread)))
+        }
+        const list = cells.Handles<messaging.Message>()
+        for v in items.Items() {
+            const m = messaging.NewMessage()
+            m.SetIdValue(format.I64(services.NearbyIntOf(v, "id")))
+            m.SetConversation(strings.Copy(conversation))
+            m.SetText(services.NearbyTextOf(v, "body", ""))
+            m.SetTime(SmsChannelSeconds(services.NearbyIntOf(v, "date")))
+            m.SetOutgoing(services.NearbyFlagOf(v, "outgoing"))
+            m.SetAuthorId("me" if m.Outgoing() else services.NearbyTextOf(v, "address", ""))
+            m.SetAuthorName("" if m.Outgoing() else m.AuthorId())
+            list.Add(m.Clone())
+        }
+        if list.Size() > limit return .Ok(list.Slice(list.Size() - limit, list.Size()))
+        return .Ok(list)
+    }
+
+    fn Send(self, conversation String, text String, replyTo Option<String>, cancel streams.Cancellable) Result<messaging.Message, values.Fault> {
+        const to = cells.Or(self.Addresses().Get(conversation), conversation)
+        const sent = nearbyCall("SendSms", sinty.VariantTuple3(sinty.VariantText(self.Device()), sinty.VariantText(to), sinty.VariantText(text))) else fault { return .Err(fault) }
+        discard sent
+        const m = messaging.NewMessage()
+        m.SetIdValue("local-" + values.NewUuid())
+        m.SetConversation(strings.Copy(conversation))
+        m.SetText(strings.Copy(text))
+        m.SetTime(values.RealMicros() / 1000000)
+        m.SetOutgoing(true)
+        m.SetAuthorId("me")
+        return .Ok(m)
+    }
+
+    fn Start(self, peer String, cancel streams.Cancellable) Result<String, values.Fault> {
+        self.Addresses().Set(strings.Copy(peer), strings.Copy(peer))
+        return .Ok(strings.Copy(peer))
+    }
+}
+
+fn NoSmsChannel() SmsChannel { SmsChannel { base = messaging.NoChannel() cell = cells.NullCell<smsChannelData>() } }
+
+fn smsChannelFields() smsChannelData {
+
+    smsChannelData {
+        device = ""
+        addresses = cells.TextTable()
+        requested = false
+    }
+}
+
+fn freshSmsChannel() SmsChannel {
+    const cell0 = cells.NewCell(smsChannelFields())
+    SmsChannel { base = messaging.FreshChannel() cell = cell0 }
+}
+
+struct weakSmsChannel {
+    base messaging.WeakChannel
+    cell cells.Cell<smsChannelData>
+
+    fn Clone(self) weakSmsChannel { weakSmsChannel { base = self.base.Clone() cell = self.cell.Clone() } }
+
+    fn Get(self) SmsChannel { SmsChannel { base = self.base.Get() cell = self.cell.Clone() } }
+}
+
+fn weakSmsChannelOf(channel SmsChannel) weakSmsChannel { weakSmsChannel { base = channel.base.Weak() cell = channel.cell.Clone() } }
+
+/// Gives the channel its own operations, which do not keep it alive.
+fn implementSmsChannel(channel SmsChannel) void {
+    const owner = weakSmsChannelOf(channel)
+    const owner2 = weakSmsChannelOf(channel)
+    const owner3 = weakSmsChannelOf(channel)
+    var actions = messaging.NewChannelActions(
+        fn(cancel streams.Cancellable) Result<cells.List<messaging.Conversation>, values.Fault> capture($owner) { owner.Get().Conversations(cancel) },
+        fn(conversation String, after Option<String>, limit i32, cancel streams.Cancellable) Result<cells.List<messaging.Message>, values.Fault> capture($owner2) { owner2.Get().Messages(conversation, after, limit, cancel) },
+        fn(conversation String, text String, replyTo Option<String>, cancel streams.Cancellable) Result<messaging.Message, values.Fault> capture($owner3) { owner3.Get().Send(conversation, text, replyTo, cancel) }
+    )
+    const owner4 = weakSmsChannelOf(channel)
+    actions.Start = .Some(fn(peer String, cancel streams.Cancellable) Result<String, values.Fault> capture($owner4) { owner4.Get().Start(peer, cancel) })
+    channel.base.Implement($actions)
+}
+
+fn NewSmsChannel(d services.NearbyDevice) SmsChannel {
+    const made = freshSmsChannel()
+    implementSmsChannel(made)
+    made.base.SetIdValue("sms:" + d.Id)
+    made.base.SetProviderId("sms")
+    made.SetDevice(d.Id)
+    made.base.SetTitle(d.Name)
+    made.base.SetIconName("phone-symbolic")
+    made.base.SetSelfId("me")
+    made.base.SetFeatures(64)
+    made.base.SetRealtime(messaging.Realtime.Push)
+    made.base.SetPollSeconds(120)
+    made
+}
+
+fn SmsChannelSeconds(stamp i64) i64 {
+    return stamp / 1000 if stamp > 100000000000 else stamp
+}
+
+fn SmsChannelFirstAddress(raw String) String {
+    for part in cells.Split(raw, ",", 0).Items() {
+        if cells.Strip(part) != "" return cells.Strip(part)
+    }
+    return cells.Strip(raw)
+}

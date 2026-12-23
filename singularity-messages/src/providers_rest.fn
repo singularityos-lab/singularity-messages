@@ -1,0 +1,273 @@
+package main
+
+import sinty
+import sinty.accountweb
+import sinty.cells
+import sinty.i18n
+import sinty.jsondoc
+import sinty.numeric
+import sinty.platform
+import sinty.streams
+import sinty.values
+import std.format
+import std.text as strings
+
+struct restReplyData {
+    status u32
+    root jsondoc.Node
+    response accountweb.HttpResponse
+}
+
+struct RestReply implements cells.Handle<RestReply> {
+    cell cells.Cell<restReplyData>
+
+    fn Clone(self) RestReply { RestReply { cell = self.cell.Clone() } }
+
+    fn Same(self, other RestReply) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Status(self) u32 { cells.Read(self.cell, fn(data restReplyData) u32 { data.status }) }
+
+    fn SetStatus(self, value u32) void { self.cell.Edit(fn(&data restReplyData) void capture(value) { data.status = value }) }
+
+    fn Root(self) jsondoc.Node { cells.Read(self.cell, fn(data restReplyData) jsondoc.Node { data.root.Clone() }) }
+
+    fn SetRoot(self, value jsondoc.Node) void { self.cell.Edit(fn(&data restReplyData) void capture(value) { data.root = value.Clone() }) }
+
+    fn Response(self) accountweb.HttpResponse { cells.Read(self.cell, fn(data restReplyData) accountweb.HttpResponse { data.response.Clone() }) }
+
+    fn SetResponse(self, value accountweb.HttpResponse) void { self.cell.Edit(fn(&data restReplyData) void capture(value) { data.response = value.Clone() }) }
+
+    fn Object(self) jsondoc.Object {
+        if !self.Root().IsNull() && self.Root().GetNodeType() == jsondoc.NodeType.Object return self.Root().GetObject()
+        return jsondoc.NewObject()
+    }
+
+    fn ArrayMember(self, name String) jsondoc.Array {
+        const o = self.Object()
+        if o.HasMember(name) && o.GetMember(name).GetNodeType() == jsondoc.NodeType.Array return o.GetArrayMember(name)
+        return jsondoc.NewArray()
+    }
+}
+
+fn NoRestReply() RestReply { RestReply { cell = cells.NullCell<restReplyData>() } }
+
+fn restReplyFields() restReplyData {
+
+    restReplyData {
+        status = 0
+        root = jsondoc.NoNode()
+        response = accountweb.NoHttpResponse()
+    }
+}
+
+fn freshRestReply() RestReply {
+
+    RestReply { cell = cells.NewCell(restReplyFields()) }
+}
+
+fn NewRestReply() RestReply {
+    const made = freshRestReply()
+    made
+}
+
+struct restData {
+    http accountweb.HttpClient
+    baseHeaders cells.Map<String, String>
+}
+
+struct Rest implements cells.Handle<Rest> {
+    cell cells.Cell<restData>
+
+    fn Clone(self) Rest { Rest { cell = self.cell.Clone() } }
+
+    fn Same(self, other Rest) bool { self.cell.Same(other.cell) }
+
+    fn IsNull(self) bool { self.cell.IsNull() }
+
+    fn Id(self) u64 { self.cell.Id() }
+
+    fn Http(self) accountweb.HttpClient { cells.Read(self.cell, fn(data restData) accountweb.HttpClient { data.http.Clone() }) }
+
+    fn SetHttp(self, value accountweb.HttpClient) void { self.cell.Edit(fn(&data restData) void capture(value) { data.http = value.Clone() }) }
+
+    fn BaseHeaders(self) cells.Map<String, String> { cells.Read(self.cell, fn(data restData) cells.Map<String, String> { data.baseHeaders.Clone() }) }
+
+    fn SetBaseHeaders(self, value cells.Map<String, String>) void { self.cell.Edit(fn(&data restData) void capture(value) { data.baseHeaders = value.Clone() }) }
+
+    fn Header(self, name String, valueValue String) void {
+        self.BaseHeaders().Set(strings.Copy(name), strings.Copy(valueValue))
+    }
+
+    fn Call(self, method String, url String, contentType Option<String>, body Option<String>, cancel streams.Cancellable) Result<RestReply, values.Fault> {
+        const headers = cells.TextTable()
+        const base = self.BaseHeaders()
+        for name in base.Keys().Items() { headers.Set(strings.Copy(name), base.At(name)) }
+        const got = self.Http().Send(method, url, contentType, values.OctetsOfText(cells.OrEmpty(body)) if !body.IsNone() else values.NoOctets(), headers, cancel) else fault { return .Err(fault) }
+        const response = got.Clone()
+        const reply = NewRestReply()
+        reply.SetStatus(response.Status())
+        reply.SetResponse(response.Clone())
+        if response.Body().Size() > 0 {
+            const parser = jsondoc.NewParser()
+            var failure Option<values.Fault> = .None
+            while true {
+                const got2 = parser.LoadFromData(response.Text()) else fault {
+                    failure = .Some(fault)
+                    break
+                }
+                reply.SetRoot(parser.GetRoot())
+                break
+            }
+        }
+        return .Ok(reply)
+    }
+
+    fn Ok(self, method String, url String, contentType Option<String>, body Option<String>, cancel streams.Cancellable) Result<RestReply, values.Fault> {
+        const got = self.Call(method, url, contentType, body, cancel) else fault { return .Err(fault) }
+        const reply = got.Clone()
+        if reply.Status() >= 200 && reply.Status() < 300 return .Ok(reply)
+        return .Err(RestErrorFor(reply, method))
+    }
+
+    fn Json(self, method String, url String, body jsondoc.Object, cancel streams.Cancellable) Result<RestReply, values.Fault> {
+        const gen = jsondoc.NewGenerator()
+        const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+        node.SetObject(body)
+        gen.SetRoot(node)
+        const got = self.Ok(method, url, .Some("application/json"), .Some(gen.ToData()), cancel) else fault { return .Err(fault) }
+        return .Ok(got.Clone())
+    }
+}
+
+fn NoRest() Rest { Rest { cell = cells.NullCell<restData>() } }
+
+fn restFields() restData {
+
+    restData {
+        http = accountweb.NoHttpClient()
+        baseHeaders = cells.TextTable()
+    }
+}
+
+fn freshRest() Rest {
+
+    Rest { cell = cells.NewCell(restFields()) }
+}
+
+fn NewRest(account sinty.Account) Rest {
+    const made = freshRest()
+    made.SetHttp(accountweb.NewHttpClient(account, sinty.AccountsCapability.Chat))
+    made.BaseHeaders().Set("Accept", "application/json")
+    made
+}
+
+fn RestForm(fields cells.Map<String, String>) String {
+    const sb = cells.NewWriter()
+    for name in fields.Keys().Items() {
+        if sb.Text() != "" { sb.Append("&") }
+        sb.Append(platform.UriEscape(name, "", false))
+        sb.Append("=")
+        sb.Append(platform.UriEscape(fields.At(name), "", false))
+    }
+    return sb.Text()
+}
+
+fn RestQuery(url String, fields cells.Map<String, String>) String {
+    return url + ("&" if strings.Contains(url, "?") else "?") + RestForm(fields)
+}
+
+fn RestErrorFor(reply RestReply, what String) values.Fault {
+    const subject = reply.Status()
+    if subject == 401 || subject == 403 {
+        return values.NewFault("Singularity.Messaging.MessagingError.AUTH", i18n.TrIn("singularity-messages", "Request refused. Check the account in Settings."))
+    }
+    if subject == 404 || subject == 410 {
+        return values.NewFault("Singularity.Messaging.MessagingError.NOT_FOUND", i18n.TrIn("singularity-messages", "Conversation or message deleted"))
+    }
+    return values.NewFault("Singularity.Messaging.MessagingError.PROTOCOL", i18n.Fill1(i18n.TrIn("singularity-messages", "The service answered HTTP %u"), format.U32(reply.Status())))
+}
+
+fn RestStr(o jsondoc.Object, name String, fallback String) String {
+    if !o.HasMember(name) return strings.Copy(fallback)
+    const n = o.GetMember(name)
+    if n.GetNodeType() != jsondoc.NodeType.Value return strings.Copy(fallback)
+    if n.GetValueKind() == jsondoc.ValueKind.Text return cells.OrEmpty(n.GetString())
+    if n.GetValueKind() == jsondoc.ValueKind.Int return format.I64(n.GetInt())
+    if n.GetValueKind() == jsondoc.ValueKind.Bool {
+        return "true" if n.GetBoolean() else "false"
+    }
+    return strings.Copy(fallback)
+}
+
+fn RestNum(o jsondoc.Object, name String, fallback i64) i64 {
+    if !o.HasMember(name) return fallback
+    const n = o.GetMember(name)
+    if n.GetNodeType() != jsondoc.NodeType.Value return fallback
+    if n.GetValueKind() == jsondoc.ValueKind.Int return n.GetInt()
+    if n.GetValueKind() == jsondoc.ValueKind.Real return values.LongOfF64(n.GetDouble())
+    if n.GetValueKind() == jsondoc.ValueKind.Bool {
+        return 1 if n.GetBoolean() else 0
+    }
+    if n.GetValueKind() == jsondoc.ValueKind.Text return numeric.ParseInt64(cells.OrEmpty(n.GetString()))
+    return fallback
+}
+
+fn RestObj(o jsondoc.Object, name String) jsondoc.Object {
+    if !o.HasMember(name) || o.GetMember(name).GetNodeType() != jsondoc.NodeType.Object return jsondoc.NoObject()
+    return o.GetObjectMember(name)
+}
+
+fn RestArr(o jsondoc.Object, name String) jsondoc.Array {
+    if !o.HasMember(name) || o.GetMember(name).GetNodeType() != jsondoc.NodeType.Array return jsondoc.NewArray()
+    return o.GetArrayMember(name)
+}
+
+fn RestIsoTime(iso String) i64 {
+    if iso == "" return 0
+    const d = platform.DateTimeFromIso8601(iso, platform.TimeZoneUtc())
+    return d.ToUnix() if !d.IsNull() else 0
+}
+
+fn RestStripHtml(html String) String {
+    if !strings.Contains(html, "<") return RestDecodeEntities(html)
+    var s = strings.Copy(html)
+    var failure Option<values.Fault> = .None
+    while true {
+        const got = platform.NewRegex("<br\\s*/?>|</p>|</div>", 1) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const got2 = got.Replace(s, 0, "\n") else fault {
+            failure = .Some(fault)
+            break
+        }
+        s = strings.Copy(got2)
+        const got3 = platform.NewRegex("<[^>]+>", 0) else fault {
+            failure = .Some(fault)
+            break
+        }
+        const got4 = got3.Replace(s, 0, "") else fault {
+            failure = .Some(fault)
+            break
+        }
+        s = strings.Copy(got4)
+        break
+    }
+    match failure {
+        Some(raised): {
+            if raised.Matches("GLib.RegexError") {
+            } else {
+            }
+        }
+        None: {}
+    }
+    return cells.Strip(RestDecodeEntities(s))
+}
+
+fn RestDecodeEntities(s String) String {
+    return values.Replaced(values.Replaced(values.Replaced(values.Replaced(values.Replaced(values.Replaced(s, "&nbsp;", " "), "&lt;", "<"), "&gt;", ">"), "&quot;", "\""), "&#39;", "'"), "&amp;", "&")
+}
