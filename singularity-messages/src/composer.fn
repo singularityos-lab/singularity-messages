@@ -253,6 +253,7 @@ struct Composer implements cells.Handle<Composer> {
         discard remove.OnClicked(fn() void capture($owner, $file2, chip) {
             discard owner.Pending().Remove(file2)
             owner.Tray().Remove(chip)
+            sit.ReleaseWidget(chip)
             ComposerForget(file2)
             owner.UpdateTray()
         })
@@ -325,6 +326,7 @@ struct Composer implements cells.Handle<Composer> {
             w = self.Tray().GetFirstChild()
             if !(!w.IsNone()) break
             self.Tray().Remove(values.Must(w))
+            sit.ReleaseWidget(values.Must(w))
         }
         self.UpdateTray()
     }
@@ -362,7 +364,7 @@ struct Composer implements cells.Handle<Composer> {
     }
 
     fn keepPicture(self, picture sit.Texture) void {
-        discard values.MakeDirectories(ComposerPasteDir())
+        discard values.MakePrivateDirectories(ComposerPasteDir())
         const stamp = platform.DateTimeNowLocal().Format("%Y%m%d-%H%M%S")
         var path = values.JoinPath([ComposerPasteDir(), i18n.TrIn("singularity-messages", "Image") + "-" + stamp + ".png"])
         var i = 2
@@ -384,6 +386,7 @@ struct Composer implements cells.Handle<Composer> {
                 w = self.Tray().GetFirstChild()
                 if !(!w.IsNone()) break
                 self.Tray().Remove(values.Must(w))
+                sit.ReleaseWidget(values.Must(w))
             }
             self.UpdateTray()
             self.EmitSendFiles(files, t, self.Target() if self.Mode() == "reply" else messaging.NoMessage())

@@ -142,13 +142,12 @@ fn StoreWriteJson(path String, o jsondoc.Object) void {
     gen.SetRoot(node)
     var failure Option<values.Fault> = .None
     while true {
-        discard values.MakeDirectories(values.DirectoryName(path))
-        const done = values.WriteFile(path, values.OctetsOfText(gen.ToData())) else fault {
+        discard values.MakePrivateDirectories(values.DirectoryName(path))
+        const done = values.WritePrivateFile(path, values.OctetsOfText(gen.ToData())) else fault {
             failure = .Some(fault)
             break
         }
         discard done
-        discard gio.Chmod(path, 384)
         break
     }
     match failure {

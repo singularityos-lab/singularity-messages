@@ -82,6 +82,14 @@ fn NewTalkProvider() TalkProvider {
     made
 }
 
+/// Returns the account of a channel, which always has one once it is made.
+fn accountOf(account Option<sinty.Account>) sinty.Account {
+    match account {
+        Some(found): found.Clone()
+        None: panic("the channel has no account")
+    }
+}
+
 struct talkChannelData {
     account Option<sinty.Account>
     rest Rest
@@ -100,12 +108,7 @@ struct TalkChannel implements cells.Handle<TalkChannel> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Account(self) sinty.Account { cells.Read(self.cell, fn(data talkChannelData) sinty.Account {
-            match data.account {
-                Some(found): found.Clone()
-                None: panic("the channel has no account")
-            }
-        }) }
+    fn Account(self) sinty.Account { cells.Read(self.cell, fn(data talkChannelData) sinty.Account { accountOf(data.account) }) }
 
     fn SetAccount(self, value sinty.Account) void { self.cell.Edit(fn(&data talkChannelData) void capture(value) { data.account = .Some(value.Clone()) }) }
 

@@ -102,12 +102,7 @@ struct TeamsChannel implements cells.Handle<TeamsChannel> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Account(self) sinty.Account { cells.Read(self.cell, fn(data teamsChannelData) sinty.Account {
-            match data.account {
-                Some(found): found.Clone()
-                None: panic("the channel has no account")
-            }
-        }) }
+    fn Account(self) sinty.Account { cells.Read(self.cell, fn(data teamsChannelData) sinty.Account { accountOf(data.account) }) }
 
     fn SetAccount(self, value sinty.Account) void { self.cell.Edit(fn(&data teamsChannelData) void capture(value) { data.account = .Some(value.Clone()) }) }
 

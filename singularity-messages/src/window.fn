@@ -207,7 +207,7 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
 
     fn BuildWelcome(self) sit.WidgetRef {
         const welcome = sinty.NewWelcomePage("", "", "")
-        welcome.SetAppIconName("dev.sinty.messages")
+        welcome.SetIconName("dev.sinty.messages")
         welcome.SetTitle(i18n.TrIn("singularity-messages", "Messages"))
         welcome.SetSubtitle(i18n.TrIn("singularity-messages", "Chats from Nextcloud Talk, Google Chat, Microsoft Teams, your phone and nearby computers."))
         const owner = self.Clone()
@@ -217,7 +217,7 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
         welcome.AddAction("phone", i18n.TrIn("singularity-messages", "Pair a Phone"), i18n.TrIn("singularity-messages", "Read and send text messages from your phone with Nearby"), fn() void {
             services.OpenNearbyApp("", "")
         })
-        return welcome.AsWidget()
+        return welcome.Root.AsWidget()
     }
 
     fn BuildMain(self) sit.WidgetRef {
@@ -426,75 +426,45 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
         return chat.AsWidget()
     }
 
-    fn InstallActions(self) void {
-        const newConv = sit.NewSimpleAction("new-conversation", .None)
+    /// Adds an action of the window.
+    fn addAction(self, name String, $run fn() void) void {
+        const added = sit.NewSimpleAction(name, .None)
+        discard added.OnActivate(fn(_value Option<gvariant.Variant>) void capture($run) { run() })
+        values.Must(self.base().Window.AsApplicationWindow()).AddAction(added)
+    }
+
+    /// Asks for the name and the people of a new group and opens it.
+    fn NewGroup(self) void {
+        const dialog = NewNewGroupDialog(self.App().Native(), self.base().Window, self.Engine())
         const owner = self.Clone()
-        const chosen = fn(parameter appcore.Variant) void capture($owner) {
-            owner.NewConversation("")
-        }
-        discard newConv.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen) { chosen(appcore.VariantFrom(value)) })
-        values.Must(self.base().Window.AsApplicationWindow()).AddAction(newConv)
-        const newGroup = sit.NewSimpleAction("new-group", .None)
+        discard dialog.OnStarted(fn(ch messaging.ChatChannel, id String) void capture($owner) { owner.OpenById(ch.IdValue(), id) })
+        dialog.base().OpenDialog()
+    }
+
+    fn InstallActions(self) void {
+        const owner = self.Clone()
+        self.addAction("new-conversation", fn() void capture($owner) { owner.NewConversation("") })
+        const owner2 = self.Clone()
+        self.addAction("new-group", fn() void capture($owner2) { owner2.NewGroup() })
         const owner3 = self.Clone()
-        const chosen2 = fn(parameter appcore.Variant) void capture($owner3) {
-            const d = NewNewGroupDialog(owner3.App().base().Native, owner3.base().Window, owner3.Engine())
-            const owner2 = owner3.Clone()
-            discard d.OnStarted(fn(ch messaging.ChatChannel, id String) void capture($owner2) {
-                owner2.OpenById(ch.IdValue(), id)
-            })
-            d.base().OpenDialog()
-        }
-        discard newGroup.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen2) { chosen2(appcore.VariantFrom(value)) })
-        values.Must(self.base().Window.AsApplicationWindow()).AddAction(newGroup)
-        const refresh = sit.NewSimpleAction("refresh", .None)
+        self.addAction("refresh", fn() void capture($owner3) { owner3.Engine().RefreshAll() })
         const owner4 = self.Clone()
-        const chosen3 = fn(parameter appcore.Variant) void capture($owner4) {
-            owner4.Engine().RefreshAll()
-        }
-        discard refresh.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen3) { chosen3(appcore.VariantFrom(value)) })
-        values.Must(self.base().Window.AsApplicationWindow()).AddAction(refresh)
-        const find = sit.NewSimpleAction("find", .None)
+        self.addAction("find", fn() void capture($owner4) { owner4.Search().GrabFocusEntry() })
         const owner5 = self.Clone()
-        const chosen4 = fn(parameter appcore.Variant) void capture($owner5) {
-            owner5.Search().GrabFocusEntry()
-        }
-        discard find.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen4) { chosen4(appcore.VariantFrom(value)) })
-        values.Must(self.base().Window.AsApplicationWindow()).AddAction(find)
-        const allRead = sit.NewSimpleAction("mark-all-read", .None)
+        self.addAction("mark-all-read", fn() void capture($owner5) { owner5.Engine().MarkAllRead() })
         const owner6 = self.Clone()
-        const chosen5 = fn(parameter appcore.Variant) void capture($owner6) {
-            owner6.Engine().MarkAllRead()
-        }
-        discard allRead.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen5) { chosen5(appcore.VariantFrom(value)) })
-        values.Must(self.base().Window.AsApplicationWindow()).AddAction(allRead)
-        const attach = sit.NewSimpleAction("attach", .None)
+        self.addAction("attach", fn() void capture($owner6) { owner6.PickFiles() })
         const owner7 = self.Clone()
-        const chosen6 = fn(parameter appcore.Variant) void capture($owner7) {
-            owner7.PickFiles()
-        }
-        discard attach.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen6) { chosen6(appcore.VariantFrom(value)) })
-        values.Must(self.base().Window.AsApplicationWindow()).AddAction(attach)
-        const next = sit.NewSimpleAction("next-conversation", .None)
+        self.addAction("next-conversation", fn() void capture($owner7) { owner7.Step(1) })
         const owner8 = self.Clone()
-        const chosen7 = fn(parameter appcore.Variant) void capture($owner8) {
-            owner8.Step(1)
-        }
-        discard next.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen7) { chosen7(appcore.VariantFrom(value)) })
-        values.Must(self.base().Window.AsApplicationWindow()).AddAction(next)
-        const prev = sit.NewSimpleAction("previous-conversation", .None)
+        self.addAction("previous-conversation", fn() void capture($owner8) { owner8.Step(-1) })
         const owner9 = self.Clone()
-        const chosen8 = fn(parameter appcore.Variant) void capture($owner9) {
-            owner9.Step(-1)
-        }
-        discard prev.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen8) { chosen8(appcore.VariantFrom(value)) })
-        values.Must(self.base().Window.AsApplicationWindow()).AddAction(prev)
-        const close = sit.NewSimpleAction("close", .None)
-        const owner10 = self.Clone()
-        const chosen9 = fn(parameter appcore.Variant) void capture($owner10) {
-            owner10.base().Window.Close()
-        }
-        discard close.OnActivate(fn(value Option<gvariant.Variant>) void capture($chosen9) { chosen9(appcore.VariantFrom(value)) })
-        values.Must(self.base().Window.AsApplicationWindow()).AddAction(close)
+        self.addAction("close", fn() void capture($owner9) { owner9.base().Window.Close() })
+    }
+
+    fn isSelected(self, row ConversationRow) bool {
+        const selected = self.List().GetSelectedRow() else { return false }
+        sinty.WidgetKey(selected) == sinty.WidgetKey(row.base())
     }
 
     fn Step(self, delta i32) void {
@@ -544,6 +514,7 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
             child = self.SidebarBox().GetFirstChild()
             if !(!child.IsNone()) break
             self.SidebarBox().Remove(values.Must(child))
+            sit.ReleaseWidget(values.Must(child))
         }
         self.NavRows().Clear()
         self.NavCounts().Clear()
@@ -611,7 +582,7 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
 
     fn RequestConsent(self, ch TeamsChannel) void {
         const manager = sinty.AccountsManagerDefault()
-        const settings = col.NewMap<String>()
+        var settings = col.NewMap<String>()
         settings.Set("account", ch.base.AccountId())
         settings.Set("capabilities", "chat")
         const asking = self.Clone()
@@ -709,6 +680,7 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
             child = self.List().GetFirstChild()
             if !(!child.IsNone()) break
             self.List().Remove(values.Must(child))
+            sit.ReleaseWidget(values.Must(child))
         }
         self.Rows().Clear()
         for e3 in entries.Items() {
@@ -718,7 +690,7 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
             self.List().Append(row.base())
             self.Rows().Set(e3.Key(), row.Clone())
             if !self.OpenChannel().IsNull() && e3.Channel().Same(self.OpenChannel()) && e3.Conversation().IdValue() == self.OpenConversation() {
-                self.List().SelectRow(row.Clone())
+                self.List().SelectRow(row.base())
             }
         }
         self.SetUpdatingSelection(false)
@@ -772,9 +744,9 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
             return false
         })
         const row = values.ValueOr<ConversationRow>(self.Rows().Get(EngineKeyOf(ch.IdValue(), conversation)), NoConversationRow())
-        if !row.IsNull() && !self.List().GetSelectedRow().Same(row) {
+        if !row.IsNull() && !self.isSelected(row) {
             self.SetUpdatingSelection(true)
-            self.List().SelectRow(row.Clone())
+            self.List().SelectRow(row.base())
             self.SetUpdatingSelection(false)
         }
     }
@@ -917,6 +889,7 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
             child = self.Thread().GetFirstChild()
             if !(!child.IsNone()) break
             self.Thread().Remove(values.Must(child))
+            sit.ReleaseWidget(values.Must(child))
         }
         const c = self.Engine().FindConversation(self.OpenChannel().IdValue(), self.OpenConversation())
         const group = !c.IsNull() && c.Kind() != messaging.ConversationKind.Direct
@@ -1108,7 +1081,7 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
         const e2 = e.Clone()
         discard dialog.OnResponse(fn(r sinty.ConfirmResponse) void capture(dialog, $owner3, $e2) {
             dialog.Dialog.CloseDialog()
-            if !r.Same(sinty.ConfirmResponse.Primary) return
+            if r != sinty.ConfirmResponse.Primary return
             owner3.App().SetPinned(e2.Key(), false)
             const owner = owner3.Clone()
             const owner2 = owner3.Clone()
@@ -1127,9 +1100,10 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
         dialog.SetTitle(i18n.TrIn("singularity-messages", "Attach Files"))
         const owner = self.Clone()
         dialog.OpenMultipleAsync(.Some(self.base().Window), .None, fn(source sit.FileDialog, $result sit.FileDialogResult) void capture($owner) {
-            const files = source.OpenMultipleFinish($result) else { return }
-            for index in range(0, files.Len(), 1) {
-                const address = files.At(index, fn(item String) String { strings.Copy(item) }) else { break }
+            const answered = source.OpenMultipleFinish($result) else { return }
+            var files = answered
+            while true {
+                const address = files.PopFront() else { break }
                 owner.Composer().AddFile(chosenFile(address))
             }
         })
@@ -1168,7 +1142,7 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
                     }
                     const bytes = got.Clone()
                     if bytes.IsNull() return
-                    discard values.MakeDirectories(dir)
+                    discard values.MakePrivateDirectories(dir)
                     const done = values.WriteFile(cells.OrEmpty(path), bytes) else fault {
                         failure = .Some(fault)
                         break
@@ -1226,7 +1200,7 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
                 return
             }
             const dir = values.JoinPath([values.UserCacheDirectory(), "singularity", "messages", "files"])
-            discard values.MakeDirectories(dir)
+            discard values.MakePrivateDirectories(dir)
             const name = values.Replaced(a.Name(), "/", "_") if a.Name() != "" else "attachment"
             const path = values.JoinPath([strings.Copy(dir), strings.Copy(name)])
             const done = values.WriteFile(path, bytes) else fault {
@@ -1485,7 +1459,7 @@ fn MessagesWindowSniffedExtension(path String) Option<String> {
         None: {}
     }
     head.Resize(values.IntOfU64(got))
-    const guessed = gio.ContentTypeGuess(.None, .Some(head.Bytes()), got)
+    const guessed = gio.ContentTypeGuessData(.None, head.ToBytes(), got)
     const mime = gio.ContentTypeGetMimeType(guessed.Mime)
     if mime == "image/png" return .Some("png")
     if mime == "image/jpeg" return .Some("jpg")

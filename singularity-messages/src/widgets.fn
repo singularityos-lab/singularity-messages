@@ -254,7 +254,7 @@ fn readPicture(path String, known u64) pictureRead {
     const data = values.ReadFile(path) else fault {
         return pictureRead { problem = strings.Copy(fault.Message) changed = false stamp = 0 data = bytes.FromText("") }
     }
-    pictureRead { problem = "" changed = true stamp = stamp data = data.Bytes() }
+    pictureRead { problem = "" changed = true stamp = stamp data = data.ToBytes() }
 }
 
 fn decodePicture(read pictureRead) Option<sit.Texture> {

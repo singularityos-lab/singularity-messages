@@ -6,6 +6,7 @@ import sinty.cells
 import sinty.jsondoc
 import sinty.messaging
 import sinty.values
+import std.shared
 
 fn MessagesIntentsTarget() String { "{\"type\":\"object\",\"properties\":{\"channel\":{\"type\":\"string\"},\"conversation\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"channel\",\"conversation\"]}" }
 
@@ -217,14 +218,18 @@ fn MessagesIntentsPrepare(app MessagesApp, args jsondoc.Object) Result<jsondoc.N
 }
 
 fn addMessagesIntent(app MessagesApp, name String, description String, schema String, risk sinty.IntentRisk,
-    run fn(MessagesApp, jsondoc.Object) Result<jsondoc.Node, values.Fault>) void {
+    $run fn(MessagesApp, jsondoc.Object) Result<jsondoc.Node, values.Fault>) void {
     const owner = app.Clone()
-    app.Host().AddIntent(name, description, schema, risk, fn(call sinty.AgentCall) void capture($owner, run) {
+    const work = shared.New<fn(MessagesApp, jsondoc.Object) Result<jsondoc.Node, values.Fault>>($run)
+    app.Host().AddIntent(name, description, schema, risk, fn(call sinty.AgentCall) void capture($owner, $work) {
         const kept = sinty.KeepAgentCall(call)
         const used = owner.Clone()
+        const mine = work.Clone()
         used.Hold()
-        fibers.Start(fn() void capture($kept, $used, run) {
-            MessagesIntentsAnswer(kept, run(used, MessagesIntentsArguments(kept)))
+        fibers.Start(fn() void capture($kept, $used, $mine) {
+            mine.With(fn(answer fn(MessagesApp, jsondoc.Object) Result<jsondoc.Node, values.Fault>) void capture(kept, used) {
+                MessagesIntentsAnswer(kept, answer(used, MessagesIntentsArguments(kept)))
+            })
             used.Release()
         })
     })

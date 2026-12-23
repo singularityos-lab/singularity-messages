@@ -276,7 +276,7 @@ struct MessagesApp implements cells.Handle<MessagesApp> {
 
     fn forgetWindow(self, native sit.Window) void {
         const all = self.Windows()
-        for at in range(0, all.Size()) {
+        for at in range(0, all.Size(), 1) {
             if sinty.WidgetKey(all.At(at).base().Window) == sinty.WidgetKey(native) {
                 discard all.RemoveAt(at)
                 return
@@ -310,7 +310,7 @@ struct MessagesApp implements cells.Handle<MessagesApp> {
     fn RestoreModel(self, model appcore.Variant) void {
         const saved = appcore.NewVariantDict(model).LookupValue("drafts", "a{ss}")
         if saved.IsNull() return
-        for index in range(0, saved.NChildren()) {
+        for index in range(0, saved.NChildren(), 1) {
             const entry = saved.GetChildValue(index)
             const key = entry.GetChildValue(0).GetString()
             const written = entry.GetChildValue(1).GetString()
@@ -338,7 +338,7 @@ struct MessagesApp implements cells.Handle<MessagesApp> {
 
     /// Answers a call to the interface of the application.
     fn AnswerCall(self, $call sinty.Call) void {
-        const method = strings.Copy(call.Method)
+        const method = strings.Copy(call.Invocation.Method)
         const parameters = call.Parameters.Copy()
         if method == "UnreadCount" {
             call.Invocation.Return(sinty.VariantTuple1(sinty.VariantInt32(self.Engine().UnreadTotal())))
@@ -378,7 +378,7 @@ struct MessagesApp implements cells.Handle<MessagesApp> {
 
     /// Answers a call to the sharing interface.
     fn AnswerCollab(self, $call sinty.Call) void {
-        if call.Method == "Join" {
+        if call.Invocation.Method == "Join" {
             call.Invocation.Fail("org.gtk.GDBus.UnmappedGError.Quark._g_2dio_2derror_2dquark.Code15", "messages are not shared in a session")
             return
         }

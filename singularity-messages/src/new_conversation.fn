@@ -127,6 +127,7 @@ struct NewConversationDialog implements cells.Handle<NewConversationDialog> {
             child = self.Results().GetFirstChild()
             if !(!child.IsNone()) break
             self.Results().Remove(values.Must(child))
+            sit.ReleaseWidget(values.Must(child))
         }
         const q = cells.Strip(self.Search().GetText())
         if q != "" {

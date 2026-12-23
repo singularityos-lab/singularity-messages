@@ -20,7 +20,7 @@ fn echoLog(cell cells.Cell<echoData>) cells.List<messaging.Message> { cells.Read
 
 /// Writes a message in the room.
 fn post(cell cells.Cell<echoData>, author String, name String, text String, replyTo Option<String>) messaging.Message {
-    const serial = cell.Edit(fn(&data echoData) i32 {
+    const serial = cells.Change<echoData, i32>(cell, fn(&data echoData) i32 {
         data.serial += 1
         data.serial
     })
@@ -87,7 +87,7 @@ fn newEchoChannel() messaging.ChatChannel {
                 const room = echoRoom(kept)
                 room.SetUnread(room.Unread() + 1)
                 const batch = cells.Handles<messaging.Message>()
-                batch.Add(answer)
+                batch.Add($answer)
                 const target = channel.Get()
                 if !target.IsNull() { target.EmitIncoming(room.IdValue(), batch) }
                 false

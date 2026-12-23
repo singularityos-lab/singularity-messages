@@ -257,7 +257,7 @@ struct SocketChannel implements cells.Handle<SocketChannel> {
     }
 
     fn Listen(self) void {
-        discard values.MakeDirectories(values.DirectoryName(self.SocketPath()))
+        discard values.MakePrivateDirectories(values.DirectoryName(self.SocketPath()))
         discard values.RemoveFile(self.SocketPath())
         const listener = streams.ListenOnPath(self.SocketPath()) else problem {
             values.Warn("Messages socket " + self.SocketPath() + ": " + problem.Message)

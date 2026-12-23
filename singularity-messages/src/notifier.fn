@@ -274,7 +274,7 @@ fn freshAvatars() Avatars {
 fn NewAvatars(store Store) Avatars {
     const made = freshAvatars()
     made.SetDir(values.JoinPath([store.CacheDir(), "avatars"]))
-    discard values.MakeDirectories(made.Dir())
+    discard values.MakePrivateDirectories(made.Dir())
     made
 }
 

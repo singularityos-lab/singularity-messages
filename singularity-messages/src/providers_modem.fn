@@ -430,7 +430,7 @@ struct ModemSmsChannel implements cells.Handle<ModemSmsChannel> {
 
     fn MarkRead(self, conversation String, message String, cancel streams.Cancellable) Result<bool, values.Fault> {
         self.Seen().SetInt64("read", conversation, values.RealMicros() / 1000000)
-        discard values.MakeDirectories(values.DirectoryName(self.SeenPath()))
+        discard values.MakePrivateDirectories(values.DirectoryName(self.SeenPath()))
         const got = self.Seen().SaveToFile(self.SeenPath()) else fault { return .Err(fault) }
         .Ok(true)
     }
