@@ -22,7 +22,7 @@ fn MessagesIntentsKindName(kind messaging.ConversationKind) String {
     return kind.ToId()
 }
 
-fn MessagesIntentsConversation(ch messaging.Channel, c messaging.Conversation) jsondoc.Node {
+fn MessagesIntentsConversation(ch messaging.ChatChannel, c messaging.Conversation) jsondoc.Node {
     const b = jsondoc.NewBuilder()
     b.BeginObject()
     b.SetMemberName("channel")
@@ -75,12 +75,12 @@ fn MessagesIntentsMessage(m messaging.Message) jsondoc.Node {
 }
 
 fn MessagesIntentsArray(list jsondoc.Array) jsondoc.Node {
-    const node = jsondoc.NewNode(jsondoc.NodeType.Array)
+    var node = jsondoc.NewNode(jsondoc.NodeType.Array)
     node.SetArray(list)
     return node
 }
 
-fn MessagesIntentsFindChannel(app MessagesApp, id String) Result<messaging.Channel, values.Fault> {
+fn MessagesIntentsFindChannel(app MessagesApp, id String) Result<messaging.ChatChannel, values.Fault> {
     var ch = app.Engine().Channel(id)
     if ch.IsNull() {
         app.Engine().Discover()
@@ -114,7 +114,7 @@ fn MessagesIntentsListAsync(app MessagesApp, args jsondoc.Object) Result<jsondoc
     o.SetArrayMember("accounts", accounts)
     o.SetArrayMember("conversations", result)
     o.SetIntMember("unread", i64.From(app.Engine().UnreadTotal()))
-    const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+    var node = jsondoc.NewNode(jsondoc.NodeType.Object)
     node.SetObject(o)
     return .Ok(node)
 }
@@ -174,7 +174,7 @@ fn MessagesIntentsSendAsync(app MessagesApp, args jsondoc.Object) Result<jsondoc
     if !last.IsNull() {
         o.SetStringMember("state", last.State().ToId())
     }
-    const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+    var node = jsondoc.NewNode(jsondoc.NodeType.Object)
     node.SetObject(o)
     return .Ok(node)
 }
@@ -211,7 +211,7 @@ fn MessagesIntentsPrepare(app MessagesApp, args jsondoc.Object) Result<jsondoc.N
     const o = jsondoc.NewObject()
     o.SetStringMember("draft", MessagesIntentsText(args, "text"))
     o.SetBooleanMember("sent", false)
-    const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+    var node = jsondoc.NewNode(jsondoc.NodeType.Object)
     node.SetObject(o)
     .Ok(node)
 }

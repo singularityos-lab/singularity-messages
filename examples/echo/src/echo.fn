@@ -40,7 +40,7 @@ fn post(cell cells.Cell<echoData>, author String, name String, text String, repl
     made
 }
 
-fn newEchoChannel() messaging.Channel {
+fn newEchoChannel() messaging.ChatChannel {
     const channel = messaging.FreshChannel()
     channel.SetIdValue("echo:local")
     channel.SetProviderId("echo")
@@ -110,8 +110,8 @@ extern c fn ModuleAbi() u32 as sinty_module_abi { 1 }
 extern c fn Register() void as sinty_plugin_register {
     const provider = messaging.FreshProvider()
     const channel = newEchoChannel()
-    provider.Implement("echo", "Echo", "chat-message-new-symbolic", fn() Result<cells.List<messaging.Channel>, values.Fault> capture($channel) {
-        const list = cells.Handles<messaging.Channel>()
+    provider.Implement("echo", "Echo", "chat-message-new-symbolic", fn() Result<cells.List<messaging.ChatChannel>, values.Fault> capture($channel) {
+        const list = cells.Handles<messaging.ChatChannel>()
         list.Add(channel.Clone())
         .Ok(list)
     })

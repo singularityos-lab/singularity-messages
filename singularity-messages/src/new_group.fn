@@ -10,7 +10,7 @@ import sit
 import std.text as strings
 
 struct newGroupDialogStarted {
-    channel messaging.Channel
+    channel messaging.ChatChannel
     conversation String
 }
 
@@ -67,9 +67,9 @@ struct NewGroupDialog implements cells.Handle<NewGroupDialog> {
 
     fn SetChosen(self, value cells.Set<i32>) void { self.cell.Edit(fn(&data newGroupDialogData) void capture(value) { data.chosen = value.Clone() }) }
 
-    fn OnStarted(self, $handler fn(messaging.Channel, String) void) u64 { cells.Read(self.cell, fn(data newGroupDialogData) cells.Signal<newGroupDialogStarted> { data.startedEvent.Clone() }).Connect(fn(value newGroupDialogStarted) void capture($handler) { handler(value.channel, value.conversation) }) }
+    fn OnStarted(self, $handler fn(messaging.ChatChannel, String) void) u64 { cells.Read(self.cell, fn(data newGroupDialogData) cells.Signal<newGroupDialogStarted> { data.startedEvent.Clone() }).Connect(fn(value newGroupDialogStarted) void capture($handler) { handler(value.channel, value.conversation) }) }
 
-    fn EmitStarted(self, channel messaging.Channel, conversation String) void { cells.Read(self.cell, fn(data newGroupDialogData) cells.Signal<newGroupDialogStarted> { data.startedEvent.Clone() }).Emit(newGroupDialogStarted { channel = channel.Clone() conversation = strings.Copy(conversation) }) }
+    fn EmitStarted(self, channel messaging.ChatChannel, conversation String) void { cells.Read(self.cell, fn(data newGroupDialogData) cells.Signal<newGroupDialogStarted> { data.startedEvent.Clone() }).Emit(newGroupDialogStarted { channel = channel.Clone() conversation = strings.Copy(conversation) }) }
 
     fn ForgetStarted(self, id u64) void { cells.Read(self.cell, fn(data newGroupDialogData) cells.Signal<newGroupDialogStarted> { data.startedEvent.Clone() }).Disconnect(id) }
 

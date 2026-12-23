@@ -43,11 +43,11 @@ struct TalkProvider implements cells.Handle<TalkProvider> {
         return "singularity-account-nextcloud-symbolic"
     }
 
-    fn Discover(self) Result<cells.List<messaging.Channel>, values.Fault> {
-        const list = cells.Handles<messaging.Channel>()
+    fn Discover(self) Result<cells.List<messaging.ChatChannel>, values.Fault> {
+        const list = cells.Handles<messaging.ChatChannel>()
         const accounts = sinty.AccountsManagerDefault().GetAccountsFor(.Chat)
         accounts.Each(fn(_index i32, a sinty.Account) void capture(list) {
-            if a.Provider() == "nextcloud" && cells.Or(a.GetEndpoint("chat-api"), "talk") == "talk" { list.Add(NewTalkChannel(a).base) }
+            if a.Provider() == "nextcloud" && cells.Or(a.GetEndpoint("chat-api"), "talk") == "talk" { list.Add(NewTalkChannel(a).base.Clone()) }
         })
         return .Ok(list)
     }
@@ -71,7 +71,7 @@ fn freshTalkProvider() TalkProvider {
 fn implementTalkProvider(provider TalkProvider) void {
     const weak = provider.base.Weak()
     const cell = provider.cell.Clone()
-    provider.base.Implement(provider.IdValue(), provider.Name(), provider.IconName(), fn() Result<cells.List<messaging.Channel>, values.Fault> capture($weak, $cell) {
+    provider.base.Implement(provider.IdValue(), provider.Name(), provider.IconName(), fn() Result<cells.List<messaging.ChatChannel>, values.Fault> capture($weak, $cell) {
         TalkProvider { base = weak.Get() cell = cell.Clone() }.Discover()
     })
 }
@@ -89,7 +89,7 @@ struct talkChannelData {
 }
 
 struct TalkChannel implements cells.Handle<TalkChannel> {
-    base messaging.Channel
+    base messaging.ChatChannel
     cell cells.Cell<talkChannelData>
 
     fn Clone(self) TalkChannel { TalkChannel { base = self.base.Clone() cell = self.cell.Clone() } }
@@ -100,9 +100,14 @@ struct TalkChannel implements cells.Handle<TalkChannel> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Account(self) sinty.Account { cells.Read(self.cell, fn(data talkChannelData) sinty.Account { values.Must(data.account) }) }
+    fn Account(self) sinty.Account { cells.Read(self.cell, fn(data talkChannelData) sinty.Account {
+            match data.account {
+                Some(found): found.Clone()
+                None: panic("the channel has no account")
+            }
+        }) }
 
-    fn SetAccount(self, value sinty.Account) void { self.cell.Edit(fn(&data talkChannelData) void capture(value) { data.account = .Some(value) }) }
+    fn SetAccount(self, value sinty.Account) void { self.cell.Edit(fn(&data talkChannelData) void capture(value) { data.account = .Some(value.Clone()) }) }
 
     fn Rest(self) Rest { cells.Read(self.cell, fn(data talkChannelData) Rest { data.rest.Clone() }) }
 
@@ -372,8 +377,8 @@ struct TalkChannel implements cells.Handle<TalkChannel> {
         if cells.Strip(caption) != "" {
             const meta = jsondoc.NewObject()
             meta.SetStringMember("caption", cells.Strip(caption))
-            const gen = jsondoc.NewGenerator()
-            const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+            var gen = jsondoc.NewGenerator()
+            var node = jsondoc.NewNode(jsondoc.NodeType.Object)
             node.SetObject(meta)
             gen.SetRoot(node)
             f.Set("talkMetaData", gen.ToData())
@@ -522,10 +527,10 @@ fn TalkChannelPathEscape(path String) String {
 @threadlocal
 var talkChannels cells.Map<String, weakTalkChannel> = cells.TextMap<weakTalkChannel>(fn(value weakTalkChannel) weakTalkChannel { value.Clone() })
 
-fn rememberTalkChannel(made TalkChannel) void { talkChannels.With(fn(table cells.Map<String, weakTalkChannel>) void capture(made) { table.Set(format.U64(made.base.Id()), made.Weak()) }) }
+fn rememberTalkChannel(made TalkChannel) void { talkChannels.With(fn(table cells.Map<String, weakTalkChannel>) void capture(made) { table.Set(format.U64(made.base.Id()), weakTalkChannelOf(made)) }) }
 
 /// The channel of the provider behind a plain channel, or none.
-fn TalkChannelOf(ch messaging.Channel) TalkChannel {
+fn TalkChannelOf(ch messaging.ChatChannel) TalkChannel {
     const held = talkChannels.With(fn(table cells.Map<String, weakTalkChannel>) Option<weakTalkChannel> capture(ch) { table.Get(format.U64(ch.Id())) }) else { return NoTalkChannel() }
     held.Get()
 }

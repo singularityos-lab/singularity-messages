@@ -136,9 +136,9 @@ fn StoreSafe(id String) String {
 }
 
 fn StoreWriteJson(path String, o jsondoc.Object) void {
-    const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+    var node = jsondoc.NewNode(jsondoc.NodeType.Object)
     node.SetObject(o)
-    const gen = jsondoc.NewGenerator()
+    var gen = jsondoc.NewGenerator()
     gen.SetRoot(node)
     var failure Option<values.Fault> = .None
     while true {

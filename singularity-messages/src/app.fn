@@ -134,7 +134,7 @@ struct MessagesApp implements cells.Handle<MessagesApp> {
         self.buildMenu()
         self.installActions()
         const arriving = self.Clone()
-        discard engine.OnArrived(fn(ch messaging.Channel, c messaging.Conversation, m messaging.Message) void capture($arriving) { arriving.OnArrived(ch, c, m) })
+        discard engine.OnArrived(fn(ch messaging.ChatChannel, c messaging.Conversation, m messaging.Message) void capture($arriving) { arriving.OnArrived(ch, c, m) })
         const counting = self.Clone()
         discard engine.OnConversationsChanged(fn() void capture($counting) { counting.Notifier().Badge(counting.Engine().UnreadTotal()) })
         self.startEngine()
@@ -454,10 +454,7 @@ struct MessagesApp implements cells.Handle<MessagesApp> {
     }
 
     fn RememberMessage(self, channel String, conversation String, m messaging.Message) String {
-        const items = cells.NewList<Option<String>>(fn(value Option<String>) Option<String> { cells.CopyOption(value) }, cells.SameOption)
-        items.Add(.Some(strings.Copy(channel)))
-        items.Add(.Some(strings.Copy(conversation)))
-        items.Add(.Some(m.IdValue()))
+        const items = cells.TextsOf([strings.Copy(channel), strings.Copy(conversation), m.IdValue()])
         const id = cells.Join(cells.CharText(31), items)
         discard self.RecentOrder().Remove(id)
         self.RecentOrder().Add(strings.Copy(id))
@@ -487,7 +484,7 @@ struct MessagesApp implements cells.Handle<MessagesApp> {
         })
     }
 
-    fn OnArrived(self, ch messaging.Channel, c messaging.Conversation, m messaging.Message) void {
+    fn OnArrived(self, ch messaging.ChatChannel, c messaging.Conversation, m messaging.Message) void {
         if c.Muted() || c.MentionsOnly() && !c.Mentioned() return
         const key = EngineKeyOf(ch.IdValue(), c.IdValue())
         const summary = c.Title() if c.Kind() == messaging.ConversationKind.Direct || m.AuthorName() == "" else m.AuthorName() + " · " + c.Title()
@@ -587,9 +584,9 @@ struct MessagesApp implements cells.Handle<MessagesApp> {
         for k in self.Pins().Keys().Items() {
             arr.AddStringElement(k)
         }
-        const node = jsondoc.NewNode(jsondoc.NodeType.Array)
+        var node = jsondoc.NewNode(jsondoc.NodeType.Array)
         node.SetArray(arr)
-        const gen = jsondoc.NewGenerator()
+        var gen = jsondoc.NewGenerator()
         gen.SetRoot(node)
         var failure Option<values.Fault> = .None
         while true {
@@ -720,7 +717,6 @@ struct messagesProgram implements sinty.AppState<messagesProgram> {
     }
 
     fn CommandLine(&self, arguments texts.List, directory String) Option<sinty.StartupRequest> {
-        discard self.app
         if arguments.Contains("--new-conversation") {
             starting.Edit(fn(&state startState) void { state.newConversation = true })
         }
@@ -728,7 +724,6 @@ struct messagesProgram implements sinty.AppState<messagesProgram> {
     }
 
     fn BuildPlan(&self, $request sinty.StartupRequest) sinty.StartupPlan<messagesProgram> {
-        discard self.app
         if sinty.IsServiceRequest(request) return sinty.ServicePlan<messagesProgram>("messages-1")
         var plan = sinty.NewStartupPlan<messagesProgram>(.Structured)
         plan.Version = "messages-1"

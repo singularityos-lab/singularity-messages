@@ -51,8 +51,8 @@ struct NearbyPeersProvider implements cells.Handle<NearbyPeersProvider> {
         return "computer-symbolic"
     }
 
-    fn Discover(self) Result<cells.List<messaging.Channel>, values.Fault> {
-        const list = cells.Handles<messaging.Channel>()
+    fn Discover(self) Result<cells.List<messaging.ChatChannel>, values.Fault> {
+        const list = cells.Handles<messaging.ChatChannel>()
         if !collab.ClientInstalled() return .Ok(list)
         if self.Channel().IsNull() {
             self.SetChannel(NewNearbyPeersChannel())
@@ -85,7 +85,7 @@ fn freshNearbyPeersProvider() NearbyPeersProvider {
 fn implementNearbyPeersProvider(provider NearbyPeersProvider) void {
     const weak = provider.base.Weak()
     const cell = provider.cell.Clone()
-    provider.base.Implement(provider.IdValue(), provider.Name(), provider.IconName(), fn() Result<cells.List<messaging.Channel>, values.Fault> capture($weak, $cell) {
+    provider.base.Implement(provider.IdValue(), provider.Name(), provider.IconName(), fn() Result<cells.List<messaging.ChatChannel>, values.Fault> capture($weak, $cell) {
         NearbyPeersProvider { base = weak.Get() cell = cell.Clone() }.Discover()
     })
 }
@@ -114,7 +114,7 @@ struct nearbyPeersChannelData {
 }
 
 struct NearbyPeersChannel implements cells.Handle<NearbyPeersChannel> {
-    base messaging.Channel
+    base messaging.ChatChannel
     cell cells.Cell<nearbyPeersChannelData>
 
     fn Clone(self) NearbyPeersChannel { NearbyPeersChannel { base = self.base.Clone() cell = self.cell.Clone() } }

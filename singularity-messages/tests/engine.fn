@@ -20,7 +20,7 @@ struct fakeData {
 
 /// A channel whose service lives in the test.
 struct fakeChannel {
-    base messaging.Channel
+    base messaging.ChatChannel
     cell cells.Cell<fakeData>
 
     fn Clone(self) fakeChannel { fakeChannel { base = self.base.Clone() cell = self.cell.Clone() } }
@@ -112,8 +112,8 @@ fn newFakeChannel() fakeChannel {
 fn fakeProvider(channel fakeChannel) messaging.Provider {
     const made = messaging.FreshProvider()
     const base = channel.base.Clone()
-    made.Implement("fake", "Fake", "x", fn() Result<cells.List<messaging.Channel>, values.Fault> capture($base) {
-        const list = cells.Handles<messaging.Channel>()
+    made.Implement("fake", "Fake", "x", fn() Result<cells.List<messaging.ChatChannel>, values.Fault> capture($base) {
+        const list = cells.Handles<messaging.ChatChannel>()
         list.Add(base.Clone())
         .Ok(list)
     })
@@ -283,7 +283,7 @@ test "only fresh messages of others notify" {
     const engine = engineWith(channel)
     const arrived = counter()
     const heard = arrived.Clone()
-    discard engine.OnArrived(fn(_channel messaging.Channel, _conversation messaging.Conversation, _message messaging.Message) void capture($heard) { heard.Set(heard.Get() + 1) })
+    discard engine.OnArrived(fn(_channel messaging.ChatChannel, _conversation messaging.Conversation, _message messaging.Message) void capture($heard) { heard.Set(heard.Get() + 1) })
     const now = values.RealMicros() / 1000000
     const batch = cells.Handles<messaging.Message>()
     batch.Add(channel.Add("1", "bruno", "old", now - 3600))

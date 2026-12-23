@@ -41,11 +41,11 @@ struct GoogleChatProvider implements cells.Handle<GoogleChatProvider> {
         return "singularity-account-google-symbolic"
     }
 
-    fn Discover(self) Result<cells.List<messaging.Channel>, values.Fault> {
-        const list = cells.Handles<messaging.Channel>()
+    fn Discover(self) Result<cells.List<messaging.ChatChannel>, values.Fault> {
+        const list = cells.Handles<messaging.ChatChannel>()
         const accounts = sinty.AccountsManagerDefault().GetAccountsFor(.Chat)
         accounts.Each(fn(_index i32, a sinty.Account) void capture(list) {
-            if a.Provider() == "google" { list.Add(NewGoogleChatChannel(a).base) }
+            if a.Provider() == "google" { list.Add(NewGoogleChatChannel(a).base.Clone()) }
         })
         return .Ok(list)
     }
@@ -69,7 +69,7 @@ fn freshGoogleChatProvider() GoogleChatProvider {
 fn implementGoogleChatProvider(provider GoogleChatProvider) void {
     const weak = provider.base.Weak()
     const cell = provider.cell.Clone()
-    provider.base.Implement(provider.IdValue(), provider.Name(), provider.IconName(), fn() Result<cells.List<messaging.Channel>, values.Fault> capture($weak, $cell) {
+    provider.base.Implement(provider.IdValue(), provider.Name(), provider.IconName(), fn() Result<cells.List<messaging.ChatChannel>, values.Fault> capture($weak, $cell) {
         GoogleChatProvider { base = weak.Get() cell = cell.Clone() }.Discover()
     })
 }
@@ -88,7 +88,7 @@ struct googleChatChannelData {
 }
 
 struct GoogleChatChannel implements cells.Handle<GoogleChatChannel> {
-    base messaging.Channel
+    base messaging.ChatChannel
     cell cells.Cell<googleChatChannelData>
 
     fn Clone(self) GoogleChatChannel { GoogleChatChannel { base = self.base.Clone() cell = self.cell.Clone() } }

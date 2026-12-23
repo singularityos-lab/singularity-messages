@@ -117,7 +117,7 @@ struct ModemClient implements cells.Handle<ModemClient> {
         }
         const found = cells.Texts()
         const objects = reply.GetChildValue(0)
-        for index in range(0, objects.NChildren()) {
+        for index in range(0, objects.NChildren(), 1) {
             const entry = objects.GetChildValue(index)
             const path = entry.GetChildValue(0).GetString()
             const ifaces = entry.GetChildValue(1)
@@ -224,7 +224,7 @@ struct modemSmsChannelData {
 }
 
 struct ModemSmsChannel implements cells.Handle<ModemSmsChannel> {
-    base messaging.Channel
+    base messaging.ChatChannel
     cell cells.Cell<modemSmsChannelData>
 
     fn Clone(self) ModemSmsChannel { ModemSmsChannel { base = self.base.Clone() cell = self.cell.Clone() } }
@@ -329,7 +329,7 @@ struct ModemSmsChannel implements cells.Handle<ModemSmsChannel> {
         const reply = got.Clone()
         const keep = cells.TextSet()
         const paths = reply.GetChildValue(0)
-        for index in range(0, paths.NChildren()) {
+        for index in range(0, paths.NChildren(), 1) {
             const path = paths.GetChildValue(index).GetString()
             discard keep.Add(strings.Copy(path))
             if !self.Cache().Has(path) { discard self.LoadOne(path) }

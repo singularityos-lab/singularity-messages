@@ -30,13 +30,13 @@ struct engineNetworkProblem {
 }
 
 struct engineArrived {
-    channel messaging.Channel
+    channel messaging.ChatChannel
     conversation messaging.Conversation
     message messaging.Message
 }
 
 struct engineReceived {
-    channel messaging.Channel
+    channel messaging.ChatChannel
     conversation String
     message messaging.Message
 }
@@ -66,7 +66,7 @@ fn NewSourceFunc($run fn() bool) SourceFunc { SourceFunc { cell = cells.NewCell<
 fn runSourceFunc(call fn() bool) bool { call() }
 
 struct entryData {
-    channel messaging.Channel
+    channel messaging.ChatChannel
     conversation messaging.Conversation
 }
 
@@ -81,9 +81,9 @@ struct Entry implements cells.Handle<Entry> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Channel(self) messaging.Channel { cells.Read(self.cell, fn(data entryData) messaging.Channel { data.channel.Clone() }) }
+    fn Channel(self) messaging.ChatChannel { cells.Read(self.cell, fn(data entryData) messaging.ChatChannel { data.channel.Clone() }) }
 
-    fn SetChannel(self, value messaging.Channel) void { self.cell.Edit(fn(&data entryData) void capture(value) { data.channel = value.Clone() }) }
+    fn SetChannel(self, value messaging.ChatChannel) void { self.cell.Edit(fn(&data entryData) void capture(value) { data.channel = value.Clone() }) }
 
     fn Conversation(self) messaging.Conversation { cells.Read(self.cell, fn(data entryData) messaging.Conversation { data.conversation.Clone() }) }
 
@@ -109,7 +109,7 @@ fn freshEntry() Entry {
     Entry { cell = cells.NewCell(entryFields()) }
 }
 
-fn NewEntry(channel messaging.Channel, conversation messaging.Conversation) Entry {
+fn NewEntry(channel messaging.ChatChannel, conversation messaging.Conversation) Entry {
     const made = freshEntry()
     made.SetChannel(channel.Clone())
     made.SetConversation(conversation.Clone())
@@ -155,8 +155,6 @@ fn GroupAvatarPrefix() String { "group:" }
 
 fn GroupAvatarSize() i32 { 96 }
 
-fn avatarByte(data bytes.Bytes, index i32) u8 { data[values.UlongOfI32(index)] }
-
 fn GroupAvatarCompose(paths cells.List<String>, target String) Result<bool, values.Fault> {
     const stride = GroupAvatarSize() * 4
     const outPx = values.NewOctets(stride * GroupAvatarSize())
@@ -166,8 +164,9 @@ fn GroupAvatarCompose(paths cells.List<String>, target String) Result<bool, valu
         const tw = tex.GetWidth()
         const th = tex.GetHeight()
         const pixels = tex.Download(sit.MemoryFormat.B8G8R8A8_PREMULTIPLIED) else problem { return .Err(values.NewFault("GLib.IOError.FAILED", problem.Message)) }
-        const src = pixels.Data
-        const rowBytes = values.IntOfU64(pixels.Stride)
+        const sit.DownloadedPixels { Data Stride } = pixels
+        const src = values.OctetsOfBytes(Data)
+        const rowBytes = values.IntOfU64(Stride)
         const x0 = 0 if i == 0 else half + 1
         const w = half - 1 if i == 0 else GroupAvatarSize() - half - 1
         const scale = f64.From(numeric.MinInt(tw, th)) / f64.From(GroupAvatarSize())
@@ -179,14 +178,14 @@ fn GroupAvatarCompose(paths cells.List<String>, target String) Result<bool, valu
                 const sx = numeric.ClampInt(values.IntOfF64(cx + (f64.From(x) + 0.5) * scale), 0, tw - 1)
                 const so = sy * rowBytes + sx * 4
                 const o = y * stride + (x0 + x) * 4
-                outPx.Set(o, avatarByte(src, so))
-                outPx.Set(o + 1, avatarByte(src, so + 1))
-                outPx.Set(o + 2, avatarByte(src, so + 2))
-                outPx.Set(o + 3, avatarByte(src, so + 3))
+                outPx.Set(o, src.At(so))
+                outPx.Set(o + 1, src.At(so + 1))
+                outPx.Set(o + 2, src.At(so + 2))
+                outPx.Set(o + 3, src.At(so + 3))
             }
         }
     }
-    const result = sit.NewMemoryTexture(GroupAvatarSize(), GroupAvatarSize(), sit.MemoryFormat.B8G8R8A8_PREMULTIPLIED, outPx.Bytes(), values.UlongOfI32(stride))
+    const result = sit.NewMemoryTexture(GroupAvatarSize(), GroupAvatarSize(), sit.MemoryFormat.B8G8R8A8_PREMULTIPLIED, outPx.ToBytes(), values.UlongOfI32(stride))
     if !result.SaveToPng(target) {
         return .Err(values.NewFault("GLib.IOError.FAILED", "could not write " + target))
     }
@@ -203,7 +202,7 @@ struct weakEngine {
 
 struct engineData {
     providers cells.List<messaging.Provider>
-    channels cells.Map<String, messaging.Channel>
+    channels cells.Map<String, messaging.ChatChannel>
     order cells.List<String>
     convs cells.Map<String, cells.Map<String, messaging.Conversation>>
     cache cells.Map<String, cells.List<messaging.Message>>
@@ -251,9 +250,9 @@ struct Engine implements cells.Handle<Engine> {
 
     fn SetProviders(self, value cells.List<messaging.Provider>) void { self.cell.Edit(fn(&data engineData) void capture(value) { data.providers = value.Clone() }) }
 
-    fn Channels(self) cells.Map<String, messaging.Channel> { cells.Read(self.cell, fn(data engineData) cells.Map<String, messaging.Channel> { data.channels.Clone() }) }
+    fn Channels(self) cells.Map<String, messaging.ChatChannel> { cells.Read(self.cell, fn(data engineData) cells.Map<String, messaging.ChatChannel> { data.channels.Clone() }) }
 
-    fn SetChannels(self, value cells.Map<String, messaging.Channel>) void { self.cell.Edit(fn(&data engineData) void capture(value) { data.channels = value.Clone() }) }
+    fn SetChannels(self, value cells.Map<String, messaging.ChatChannel>) void { self.cell.Edit(fn(&data engineData) void capture(value) { data.channels = value.Clone() }) }
 
     fn Order(self) cells.List<String> { cells.Read(self.cell, fn(data engineData) cells.List<String> { data.order.Clone() }) }
 
@@ -369,15 +368,15 @@ struct Engine implements cells.Handle<Engine> {
 
     fn ForgetNetworkProblem(self, id u64) void { cells.Read(self.cell, fn(data engineData) cells.Signal<engineNetworkProblem> { data.networkProblemEvent.Clone() }).Disconnect(id) }
 
-    fn OnArrived(self, $handler fn(messaging.Channel, messaging.Conversation, messaging.Message) void) u64 { cells.Read(self.cell, fn(data engineData) cells.Signal<engineArrived> { data.arrivedEvent.Clone() }).Connect(fn(value engineArrived) void capture($handler) { handler(value.channel, value.conversation, value.message) }) }
+    fn OnArrived(self, $handler fn(messaging.ChatChannel, messaging.Conversation, messaging.Message) void) u64 { cells.Read(self.cell, fn(data engineData) cells.Signal<engineArrived> { data.arrivedEvent.Clone() }).Connect(fn(value engineArrived) void capture($handler) { handler(value.channel, value.conversation, value.message) }) }
 
-    fn EmitArrived(self, channel messaging.Channel, conversation messaging.Conversation, message messaging.Message) void { cells.Read(self.cell, fn(data engineData) cells.Signal<engineArrived> { data.arrivedEvent.Clone() }).Emit(engineArrived { channel = channel.Clone() conversation = conversation.Clone() message = message.Clone() }) }
+    fn EmitArrived(self, channel messaging.ChatChannel, conversation messaging.Conversation, message messaging.Message) void { cells.Read(self.cell, fn(data engineData) cells.Signal<engineArrived> { data.arrivedEvent.Clone() }).Emit(engineArrived { channel = channel.Clone() conversation = conversation.Clone() message = message.Clone() }) }
 
     fn ForgetArrived(self, id u64) void { cells.Read(self.cell, fn(data engineData) cells.Signal<engineArrived> { data.arrivedEvent.Clone() }).Disconnect(id) }
 
-    fn OnReceived(self, $handler fn(messaging.Channel, String, messaging.Message) void) u64 { cells.Read(self.cell, fn(data engineData) cells.Signal<engineReceived> { data.receivedEvent.Clone() }).Connect(fn(value engineReceived) void capture($handler) { handler(value.channel, value.conversation, value.message) }) }
+    fn OnReceived(self, $handler fn(messaging.ChatChannel, String, messaging.Message) void) u64 { cells.Read(self.cell, fn(data engineData) cells.Signal<engineReceived> { data.receivedEvent.Clone() }).Connect(fn(value engineReceived) void capture($handler) { handler(value.channel, value.conversation, value.message) }) }
 
-    fn EmitReceived(self, channel messaging.Channel, conversation String, message messaging.Message) void { cells.Read(self.cell, fn(data engineData) cells.Signal<engineReceived> { data.receivedEvent.Clone() }).Emit(engineReceived { channel = channel.Clone() conversation = strings.Copy(conversation) message = message.Clone() }) }
+    fn EmitReceived(self, channel messaging.ChatChannel, conversation String, message messaging.Message) void { cells.Read(self.cell, fn(data engineData) cells.Signal<engineReceived> { data.receivedEvent.Clone() }).Emit(engineReceived { channel = channel.Clone() conversation = strings.Copy(conversation) message = message.Clone() }) }
 
     fn ForgetReceived(self, id u64) void { cells.Read(self.cell, fn(data engineData) cells.Signal<engineReceived> { data.receivedEvent.Clone() }).Disconnect(id) }
 
@@ -413,18 +412,18 @@ struct Engine implements cells.Handle<Engine> {
         })
     }
 
-    fn GetChannels(self) cells.List<messaging.Channel> {
-        const list = cells.Handles<messaging.Channel>()
+    fn GetChannels(self) cells.List<messaging.ChatChannel> {
+        const list = cells.Handles<messaging.ChatChannel>()
         for id in self.Order().Items() {
             if self.Channels().Has(id) {
-                list.Add(values.ValueOr<messaging.Channel>(self.Channels().Get(id), messaging.NoChannel()))
+                list.Add(values.ValueOr<messaging.ChatChannel>(self.Channels().Get(id), messaging.NoChannel()))
             }
         }
         return list
     }
 
-    fn Channel(self, id String) messaging.Channel {
-        return values.ValueOr<messaging.Channel>(self.Channels().Get(id), messaging.NoChannel())
+    fn Channel(self, id String) messaging.ChatChannel {
+        return values.ValueOr<messaging.ChatChannel>(self.Channels().Get(id), messaging.NoChannel())
     }
 
     fn FindConversation(self, channel String, id String) messaging.Conversation {
@@ -442,7 +441,7 @@ struct Engine implements cells.Handle<Engine> {
             self.SetDiscoverAgain(false)
             const seen = cells.TextSet()
             for p in self.Providers().Copy().Items() {
-                var found = cells.NullList<messaging.Channel>()
+                var found = cells.NullList<messaging.ChatChannel>()
                 var failure Option<values.Fault> = .None
                 while true {
                     const got = p.Discover() else fault {
@@ -483,7 +482,7 @@ struct Engine implements cells.Handle<Engine> {
         self.EmitConversationsChanged()
     }
 
-    fn Adopt(self, ch messaging.Channel) void {
+    fn Adopt(self, ch messaging.ChatChannel) void {
         self.Channels().Set(ch.IdValue(), ch.Clone())
         if !self.Order().Contains(ch.IdValue()) {
             self.Order().Add(ch.IdValue())
@@ -516,7 +515,7 @@ struct Engine implements cells.Handle<Engine> {
     }
 
     fn Drop(self, id String) void {
-        const ch = values.ValueOr<messaging.Channel>(self.Channels().Get(id), messaging.NoChannel())
+        const ch = values.ValueOr<messaging.ChatChannel>(self.Channels().Get(id), messaging.NoChannel())
         discard self.Channels().Unset(id)
         discard self.Order().Remove(id)
         discard self.Convs().Unset(id)
@@ -531,14 +530,14 @@ struct Engine implements cells.Handle<Engine> {
         }
     }
 
-    fn Schedule(self, ch messaging.Channel) void {
+    fn Schedule(self, ch messaging.ChatChannel) void {
         const t = values.ValueOr<u32>(self.Timers().Get(ch.IdValue()), 0)
         if self.Timers().Unset(ch.IdValue()) { discard sit.RemoveSource(t) }
         const id = ch.IdValue()
         const owner2 = self.Clone()
         const id2 = strings.Copy(id)
         self.Timers().Set(strings.Copy(id), sit.AddTimeoutSeconds(0, values.MaxUint(10, ch.PollSeconds()), fn() bool capture($owner2, $id2) {
-            const c = values.ValueOr<messaging.Channel>(owner2.Channels().Get(id2), messaging.NoChannel())
+            const c = values.ValueOr<messaging.ChatChannel>(owner2.Channels().Get(id2), messaging.NoChannel())
             if !c.IsNull() {
                 const owner = owner2.Clone()
                 const c2 = c.Clone()
@@ -560,7 +559,7 @@ struct Engine implements cells.Handle<Engine> {
         }
     }
 
-    fn DeleteConversation(self, ch messaging.Channel, conversation String) void {
+    fn DeleteConversation(self, ch messaging.ChatChannel, conversation String) void {
         var failure Option<values.Fault> = .None
         while true {
             const teams = TeamsChannelOf(ch)
@@ -594,7 +593,7 @@ struct Engine implements cells.Handle<Engine> {
         }
     }
 
-    fn Refresh(self, ch messaging.Channel) void {
+    fn Refresh(self, ch messaging.ChatChannel) void {
         if self.Refreshing().Has(ch.IdValue()) {
             discard self.RefreshAgain().Add(ch.IdValue())
             return
@@ -747,7 +746,7 @@ struct Engine implements cells.Handle<Engine> {
         return list
     }
 
-    fn Load(self, ch messaging.Channel, conversation String) void {
+    fn Load(self, ch messaging.ChatChannel, conversation String) void {
         var failure Option<values.Fault> = .None
         while true {
             const got = ch.Messages(conversation, .None, EnginePage(), streams.NoCancellable()) else fault {
@@ -766,7 +765,7 @@ struct Engine implements cells.Handle<Engine> {
         }
     }
 
-    fn FetchNew(self, ch messaging.Channel, conversation String, notify bool) void {
+    fn FetchNew(self, ch messaging.ChatChannel, conversation String, notify bool) void {
         const known = self.Messages(ch.IdValue(), conversation)
         const after = EngineLastRemoteId(known)
         var failure Option<values.Fault> = .None
@@ -787,13 +786,13 @@ struct Engine implements cells.Handle<Engine> {
         }
     }
 
-    fn Report(self, ch messaging.Channel, message String) void {
+    fn Report(self, ch messaging.ChatChannel, message String) void {
         if cells.IsText(self.Reported().Get(ch.IdValue()), message) return
         self.Reported().Set(ch.IdValue(), strings.Copy(message))
         self.EmitProblem(ch.IdValue(), message)
     }
 
-    fn Merge(self, ch messaging.Channel, conversation String, incoming cells.List<messaging.Message>, notify bool) void {
+    fn Merge(self, ch messaging.ChatChannel, conversation String, incoming cells.List<messaging.Message>, notify bool) void {
         if incoming.Size() == 0 return
         var changed = false
         const list = self.Messages(ch.IdValue(), conversation)
@@ -868,7 +867,7 @@ struct Engine implements cells.Handle<Engine> {
         self.EmitConversationsChanged()
     }
 
-    fn UpdatePreview(self, ch messaging.Channel, conversation String) messaging.Conversation {
+    fn UpdatePreview(self, ch messaging.ChatChannel, conversation String) messaging.Conversation {
         const c = self.FindConversation(ch.IdValue(), conversation)
         const list = self.Messages(ch.IdValue(), conversation)
         if c.IsNull() || list.Size() == 0 return c
@@ -936,7 +935,7 @@ struct Engine implements cells.Handle<Engine> {
         self.SetFocusVisible(visible)
         if same && !self.WaitCancel().IsNull() {
             if visible {
-                const ch = values.ValueOr<messaging.Channel>(self.Channels().Get(channel), messaging.NoChannel())
+                const ch = values.ValueOr<messaging.ChatChannel>(self.Channels().Get(channel), messaging.NoChannel())
                 if !ch.IsNull() {
                     const owner = self.Clone()
                     const ch2 = ch.Clone()
@@ -958,7 +957,7 @@ struct Engine implements cells.Handle<Engine> {
         self.SetFocusTimer(0)
         self.SetFocusChannel(strings.Copy(channel))
         self.SetFocusConversation(strings.Copy(conversation))
-        const ch = values.ValueOr<messaging.Channel>(self.Channels().Get(channel), messaging.NoChannel())
+        const ch = values.ValueOr<messaging.ChatChannel>(self.Channels().Get(channel), messaging.NoChannel())
         if ch.IsNull() || conversation == "" return
         if visible {
             const owner = self.Clone()
@@ -994,7 +993,7 @@ struct Engine implements cells.Handle<Engine> {
         }
     }
 
-    fn LongPoll(self, ch messaging.Channel, conversation String, cancel streams.Cancellable) void {
+    fn LongPoll(self, ch messaging.ChatChannel, conversation String, cancel streams.Cancellable) void {
         var failures = 0
         while !cancel.IsCancelled() {
             var after = EngineLastRemoteId(self.Messages(ch.IdValue(), conversation))
@@ -1030,7 +1029,7 @@ struct Engine implements cells.Handle<Engine> {
         }
     }
 
-    fn MarkRead(self, ch messaging.Channel, conversation String, force bool) void {
+    fn MarkRead(self, ch messaging.ChatChannel, conversation String, force bool) void {
         const c = self.FindConversation(ch.IdValue(), conversation)
         if c.IsNull() return
         const last = EngineLastRemoteId(self.Messages(ch.IdValue(), conversation))
@@ -1059,7 +1058,7 @@ struct Engine implements cells.Handle<Engine> {
         }
     }
 
-    fn MarkUnread(self, ch messaging.Channel, conversation String) void {
+    fn MarkUnread(self, ch messaging.ChatChannel, conversation String) void {
         const c = self.FindConversation(ch.IdValue(), conversation)
         if c.IsNull() || c.Unread() > 0 return
         c.SetUnread(1)
@@ -1084,7 +1083,7 @@ struct Engine implements cells.Handle<Engine> {
         }
     }
 
-    fn Send(self, ch messaging.Channel, conversation String, text String, replyTo Option<String>) void {
+    fn Send(self, ch messaging.ChatChannel, conversation String, text String, replyTo Option<String>) void {
         const list = self.Messages(ch.IdValue(), conversation)
         const pending = messaging.NewMessage()
         pending.SetIdValue("pending-" + values.NewUuid())
@@ -1106,7 +1105,7 @@ struct Engine implements cells.Handle<Engine> {
         self.Deliver(ch, conversation, pending)
     }
 
-    fn Deliver(self, ch messaging.Channel, conversation String, pending messaging.Message) void {
+    fn Deliver(self, ch messaging.ChatChannel, conversation String, pending messaging.Message) void {
         const list = self.Messages(ch.IdValue(), conversation)
         var failure Option<values.Fault> = .None
         while true {
@@ -1163,7 +1162,7 @@ struct Engine implements cells.Handle<Engine> {
         }
     }
 
-    fn Retry(self, ch messaging.Channel, conversation String, m messaging.Message) void {
+    fn Retry(self, ch messaging.ChatChannel, conversation String, m messaging.Message) void {
         if m.State() != messaging.MessageState.Failed return
         m.SetState(messaging.MessageState.Pending)
         self.EmitMessagesChanged(ch.IdValue(), conversation)
@@ -1176,7 +1175,7 @@ struct Engine implements cells.Handle<Engine> {
         })
     }
 
-    fn Discard(self, ch messaging.Channel, conversation String, m messaging.Message) void {
+    fn Discard(self, ch messaging.ChatChannel, conversation String, m messaging.Message) void {
         discard self.Messages(ch.IdValue(), conversation).Remove(m)
         self.MarkDirty(ch.IdValue(), conversation)
         self.EmitMessagesChanged(ch.IdValue(), conversation)
@@ -1198,7 +1197,7 @@ struct Engine implements cells.Handle<Engine> {
         }
     }
 
-    fn Upload(self, ch messaging.Channel, conversation String, file platform.File, caption String) void {
+    fn Upload(self, ch messaging.ChatChannel, conversation String, file platform.File, caption String) void {
         var failure Option<values.Fault> = .None
         while true {
             const got = ch.Upload(conversation, file, caption, streams.NoCancellable()) else fault {
@@ -1225,7 +1224,7 @@ struct Engine implements cells.Handle<Engine> {
         }
     }
 
-    fn UploadAll(self, ch messaging.Channel, conversation String, files cells.List<platform.File>, caption String) void {
+    fn UploadAll(self, ch messaging.ChatChannel, conversation String, files cells.List<platform.File>, caption String) void {
         const teams = TeamsChannelOf(ch)
         if teams.IsNull() {
             for i in range(0, files.Size(), 1) {
@@ -1259,7 +1258,7 @@ struct Engine implements cells.Handle<Engine> {
         }
     }
 
-    fn Edit(self, ch messaging.Channel, conversation String, m messaging.Message, text String) void {
+    fn Edit(self, ch messaging.ChatChannel, conversation String, m messaging.Message, text String) void {
         const before = m.Text()
         m.SetText(strings.Copy(text))
         m.SetEdited(true)
@@ -1284,7 +1283,7 @@ struct Engine implements cells.Handle<Engine> {
         }
     }
 
-    fn Remove(self, ch messaging.Channel, conversation String, m messaging.Message) void {
+    fn Remove(self, ch messaging.ChatChannel, conversation String, m messaging.Message) void {
         var failure Option<values.Fault> = .None
         while true {
             const done = ch.Remove(conversation, m.IdValue(), streams.NoCancellable()) else fault {
@@ -1307,7 +1306,7 @@ struct Engine implements cells.Handle<Engine> {
         }
     }
 
-    fn React(self, ch messaging.Channel, conversation String, m messaging.Message, emoji String) void {
+    fn React(self, ch messaging.ChatChannel, conversation String, m messaging.Message, emoji String) void {
         const add = !m.OwnReactions().Has(emoji)
         var failure Option<values.Fault> = .None
         while true {
@@ -1340,7 +1339,7 @@ struct Engine implements cells.Handle<Engine> {
         }
     }
 
-    fn Start(self, ch messaging.Channel, peer String) Option<String> {
+    fn Start(self, ch messaging.ChatChannel, peer String) Option<String> {
         var failure Option<values.Fault> = .None
         while true {
             const got = ch.Start(peer, streams.NoCancellable()) else fault {
@@ -1388,7 +1387,7 @@ fn engineFields() engineData {
 
     engineData {
         providers = cells.Handles<messaging.Provider>()
-        channels = cells.TextMap<messaging.Channel>(fn(value messaging.Channel) messaging.Channel { value.Clone() })
+        channels = cells.TextMap<messaging.ChatChannel>(fn(value messaging.ChatChannel) messaging.ChatChannel { value.Clone() })
         order = cells.Texts()
         convs = cells.TextMap<cells.Map<String, messaging.Conversation>>(fn(value cells.Map<String, messaging.Conversation>) cells.Map<String, messaging.Conversation> { value.Clone() })
         cache = cells.TextMap<cells.List<messaging.Message>>(fn(value cells.List<messaging.Message>) cells.List<messaging.Message> { value.Clone() })
@@ -1447,7 +1446,7 @@ fn EngineKeyOf(channel String, conversation String) String {
     return channel + "\n" + conversation
 }
 
-fn EngineCanDelete(ch messaging.Channel) bool {
+fn EngineCanDelete(ch messaging.ChatChannel) bool {
     return !TeamsChannelOf(ch).IsNull() || !TalkChannelOf(ch).IsNull()
 }
 
@@ -1468,7 +1467,7 @@ fn EngineEchoes(local messaging.Message, remote messaging.Message) bool {
 }
 
 fn EngineSignature(o jsondoc.Object) String {
-    const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+    var node = jsondoc.NewNode(jsondoc.NodeType.Object)
     node.SetObject(o)
     return jsondoc.ToString(node, false)
 }

@@ -58,7 +58,7 @@ struct SmsProvider implements cells.Handle<SmsProvider> {
         return "phone-symbolic"
     }
 
-    fn Discover(self) Result<cells.List<messaging.Channel>, values.Fault> {
+    fn Discover(self) Result<cells.List<messaging.ChatChannel>, values.Fault> {
         const client = services.NearbyClientDefault()
         if !self.Wired() {
             self.SetWired(true)
@@ -78,7 +78,7 @@ struct SmsProvider implements cells.Handle<SmsProvider> {
             self.SetListed(true)
             refreshNearby()
         }
-        const list = cells.Handles<messaging.Channel>()
+        const list = cells.Handles<messaging.ChatChannel>()
         const owner = self.Clone()
         client.Devices().Each(fn(_index i32, d services.NearbyDevice) void capture(owner, list) {
             if !d.Paired || !d.HasPlugin("sms") || (d.DeviceType != "phone" && d.DeviceType != "tablet") { return }
@@ -124,7 +124,7 @@ fn freshSmsProvider() SmsProvider {
 fn implementSmsProvider(provider SmsProvider) void {
     const weak = provider.base.Weak()
     const cell = provider.cell.Clone()
-    provider.base.Implement(provider.IdValue(), provider.Name(), provider.IconName(), fn() Result<cells.List<messaging.Channel>, values.Fault> capture($weak, $cell) {
+    provider.base.Implement(provider.IdValue(), provider.Name(), provider.IconName(), fn() Result<cells.List<messaging.ChatChannel>, values.Fault> capture($weak, $cell) {
         SmsProvider { base = weak.Get() cell = cell.Clone() }.Discover()
     })
 }
@@ -142,7 +142,7 @@ struct smsChannelData {
 }
 
 struct SmsChannel implements cells.Handle<SmsChannel> {
-    base messaging.Channel
+    base messaging.ChatChannel
     cell cells.Cell<smsChannelData>
 
     fn Clone(self) SmsChannel { SmsChannel { base = self.base.Clone() cell = self.cell.Clone() } }

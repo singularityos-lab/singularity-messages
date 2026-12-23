@@ -74,7 +74,7 @@ struct HubBridge implements cells.Handle<HubBridge> {
         services.WithdrawHubItem(bus, account, id)
     }
 
-    fn PublishChannel(self, ch messaging.Channel) void {
+    fn PublishChannel(self, ch messaging.ChatChannel) void {
         const bus = self.App().Host().Application.Bus() else { return }
         const written = HubBridgeIsText(ch)
         const account = services.HubAccount {
@@ -119,7 +119,7 @@ struct HubBridge implements cells.Handle<HubBridge> {
         self.Published().Set(ch.IdValue(), keep.Clone())
     }
 
-    fn BodyOf(self, ch messaging.Channel, c messaging.Conversation) String {
+    fn BodyOf(self, ch messaging.ChatChannel, c messaging.Conversation) String {
         const list = self.App().Engine().Messages(ch.IdValue(), c.IdValue())
         if list.Size() == 0 return c.LastPreview()
         const sb = cells.NewWriter()
@@ -214,10 +214,10 @@ fn HubBridgeBodyMessages() i32 { 12 }
 
 fn HubBridgePrefix() String { "messages:" }
 
-fn HubBridgeHubAccount(ch messaging.Channel) String {
+fn HubBridgeHubAccount(ch messaging.ChatChannel) String {
     return HubBridgePrefix() + ch.IdValue()
 }
 
-fn HubBridgeIsText(ch messaging.Channel) bool {
+fn HubBridgeIsText(ch messaging.ChatChannel) bool {
     return ch.ProviderId() == "sms" || ch.ProviderId() == "modem"
 }

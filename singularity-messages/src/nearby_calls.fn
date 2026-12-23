@@ -29,9 +29,9 @@ fn nearbyList(method String, parameters sinty.Variant) cells.List<sinty.Variant>
     const found = fibers.Await<cells.List<sinty.Variant>>(fn(given fibers.Answer<cells.List<sinty.Variant>>) void capture(method, parameters) {
         const waiting = given.Clone()
         services.NearbyClientDefault().List(method, parameters, fn(items col.Vec<sinty.Variant>) void capture($waiting) {
-            const list = cells.NewList<sinty.Variant>(fn(value sinty.Variant) sinty.Variant { value.Copy() })
+            const list = cells.NewList<sinty.Variant>(fn(value sinty.Variant) sinty.Variant { value.Copy() }, fn(left sinty.Variant, right sinty.Variant) bool { left.PrintPlain() == right.PrintPlain() })
             items.Each(fn(_index i32, item sinty.Variant) void capture(list) { list.Add(item.Copy()) })
-            waiting.Give(list)
+            waiting.Give($list)
         })
     })
     found

@@ -49,8 +49,8 @@ struct SocketProvider implements cells.Handle<SocketProvider> {
         return "network-wired-symbolic"
     }
 
-    fn Discover(self) Result<cells.List<messaging.Channel>, values.Fault> {
-        const list = cells.Handles<messaging.Channel>()
+    fn Discover(self) Result<cells.List<messaging.ChatChannel>, values.Fault> {
+        const list = cells.Handles<messaging.ChatChannel>()
         if self.Channel().IsNull() {
             self.SetChannel(NewSocketChannel())
             SetSocketProviderInstance(self.Channel())
@@ -78,7 +78,7 @@ fn freshSocketProvider() SocketProvider {
 fn implementSocketProvider(provider SocketProvider) void {
     const weak = provider.base.Weak()
     const cell = provider.cell.Clone()
-    provider.base.Implement(provider.IdValue(), provider.Name(), provider.IconName(), fn() Result<cells.List<messaging.Channel>, values.Fault> capture($weak, $cell) {
+    provider.base.Implement(provider.IdValue(), provider.Name(), provider.IconName(), fn() Result<cells.List<messaging.ChatChannel>, values.Fault> capture($weak, $cell) {
         SocketProvider { base = weak.Get() cell = cell.Clone() }.Discover()
     })
 }
@@ -138,7 +138,7 @@ struct IntegrationClient implements cells.Handle<IntegrationClient> {
     fn SetBot(self, value String) void { self.cell.Edit(fn(&data integrationClientData) void capture(value) { data.bot = strings.Copy(value) }) }
 
     fn Write(self, o jsondoc.Object) void {
-        const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+        var node = jsondoc.NewNode(jsondoc.NodeType.Object)
         node.SetObject(o)
         const line = jsondoc.ToString(node, false) + "\n"
         var failure Option<values.Fault> = .None
@@ -202,7 +202,7 @@ struct socketChannelData {
 }
 
 struct SocketChannel implements cells.Handle<SocketChannel> {
-    base messaging.Channel
+    base messaging.ChatChannel
     cell cells.Cell<socketChannelData>
 
     fn Clone(self) SocketChannel { SocketChannel { base = self.base.Clone() cell = self.cell.Clone() } }

@@ -44,7 +44,7 @@ struct messagesWindowData {
     filter String
     query String
     searchTimer u32
-    openChannel messaging.Channel
+    openChannel messaging.ChatChannel
     openConversation String
     stickBottom bool
     rebuildId u32
@@ -173,9 +173,9 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
 
     fn SetSearchTimer(self, value u32) void { self.cell.Edit(fn(&data messagesWindowData) void capture(value) { data.searchTimer = value }) }
 
-    fn OpenChannel(self) messaging.Channel { cells.Read(self.cell, fn(data messagesWindowData) messaging.Channel { data.openChannel.Clone() }) }
+    fn OpenChannel(self) messaging.ChatChannel { cells.Read(self.cell, fn(data messagesWindowData) messaging.ChatChannel { data.openChannel.Clone() }) }
 
-    fn SetOpenChannel(self, value messaging.Channel) void { self.cell.Edit(fn(&data messagesWindowData) void capture(value) { data.openChannel = value.Clone() }) }
+    fn SetOpenChannel(self, value messaging.ChatChannel) void { self.cell.Edit(fn(&data messagesWindowData) void capture(value) { data.openChannel = value.Clone() }) }
 
     fn OpenConversation(self) String { cells.Read(self.cell, fn(data messagesWindowData) String { strings.Copy(data.openConversation) }) }
 
@@ -439,7 +439,7 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
         const chosen2 = fn(parameter appcore.Variant) void capture($owner3) {
             const d = NewNewGroupDialog(owner3.App().base().Native, owner3.base().Window, owner3.Engine())
             const owner2 = owner3.Clone()
-            discard d.OnStarted(fn(ch messaging.Channel, id String) void capture($owner2) {
+            discard d.OnStarted(fn(ch messaging.ChatChannel, id String) void capture($owner2) {
                 owner2.OpenById(ch.IdValue(), id)
             })
             d.base().OpenDialog()
@@ -741,7 +741,7 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
         }
     }
 
-    fn OpenEntry(self, ch messaging.Channel, conversation String) void {
+    fn OpenEntry(self, ch messaging.ChatChannel, conversation String) void {
         self.Split().SetShowDetail(true)
         if self.OpenChannel().Same(ch) && self.OpenConversation() == conversation {
             self.SyncFocus()
@@ -1135,7 +1135,7 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
         })
     }
 
-    fn SendFiles(self, ch messaging.Channel, conv String, files cells.List<platform.File>, text String, replyTo Option<String>) void {
+    fn SendFiles(self, ch messaging.ChatChannel, conv String, files cells.List<platform.File>, text String, replyTo Option<String>) void {
         const caption = replyTo.IsNone() && ch.Supports(1)
         if text != "" && !caption {
             self.Engine().Send(ch, conv, text, replyTo)
@@ -1147,7 +1147,7 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
         }
     }
 
-    fn LoadPreview(self, ch messaging.Channel, a messaging.Attachment, btn sit.Button) void {
+    fn LoadPreview(self, ch messaging.ChatChannel, a messaging.Attachment, btn sit.Button) void {
         if ch.IsNull() return
         var path Option<String> = .Some(a.Path())
         if cells.IsText(path, "") || !values.FileExists(cells.OrEmpty(path)) {
@@ -1257,7 +1257,7 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
     fn NewConversation(self, query String) void {
         const d = NewNewConversationDialog(self.App().Native(), self.base().Window, self.Engine(), query)
         const owner = self.Clone()
-        discard d.OnStarted(fn(ch messaging.Channel, id String) void capture($owner) {
+        discard d.OnStarted(fn(ch messaging.ChatChannel, id String) void capture($owner) {
             owner.OpenById(ch.IdValue(), id)
         })
         d.base().OpenDialog()

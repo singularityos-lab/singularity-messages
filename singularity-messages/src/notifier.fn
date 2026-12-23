@@ -112,7 +112,7 @@ struct Avatars implements cells.Handle<Avatars> {
         return values.JoinPath([self.Dir(), StoreSafe(url) + ".img"])
     }
 
-    fn LookupAuthor(self, ch messaging.Channel, authorId String) Option<String> {
+    fn LookupAuthor(self, ch messaging.ChatChannel, authorId String) Option<String> {
         var url = ""
         const teams = TeamsChannelOf(ch)
         if !teams.IsNull() {
@@ -125,15 +125,15 @@ struct Avatars implements cells.Handle<Avatars> {
         return self.LookupUrl(ch, url, AvatarsAuthorKey(ch)) if url != "" else .None
     }
 
-    fn Lookup(self, ch messaging.Channel, c messaging.Conversation) Option<String> {
+    fn Lookup(self, ch messaging.ChatChannel, c messaging.Conversation) Option<String> {
         if c.AvatarUrl() == "" return .None
         return self.LookupUrl(ch, c.AvatarUrl(), EngineKeyOf(ch.IdValue(), c.IdValue()))
     }
 
-    fn LookupGroup(self, ch messaging.Channel, url String, key String) Option<String> {
+    fn LookupGroup(self, ch messaging.ChatChannel, url String, key String) Option<String> {
         const groupPath = self.PathFor(url)
         const fresh = values.ValueOr<i64>(self.Checked().Get(groupPath), 0)
-        if !values.IsGap(fresh) && values.MonotonicMicros() - fresh < AvatarsRecheck() return .Some(strings.Copy(groupPath))
+        if self.Checked().Has(groupPath) && values.MonotonicMicros() - fresh < AvatarsRecheck() return .Some(strings.Copy(groupPath))
         const paths = values.NewVar<cells.List<String>>(cells.Texts(), fn(value cells.List<String>) cells.List<String> { value.Clone() })
         var newest i64 = 0
         for part in cells.Split(cells.Substring(url, cells.Length(GroupAvatarPrefix()), -1), "\n", 0).Items() {
@@ -179,12 +179,12 @@ struct Avatars implements cells.Handle<Avatars> {
         discard self.Composing().Remove(path)
     }
 
-    fn LookupUrl(self, ch messaging.Channel, url String, key String) Option<String> {
+    fn LookupUrl(self, ch messaging.ChatChannel, url String, key String) Option<String> {
         if strings.StartsWith(url, GroupAvatarPrefix()) return self.LookupGroup(ch, url, key)
         const path = self.PathFor(url)
         const now = values.MonotonicMicros()
         const seen = values.ValueOr<i64>(self.Checked().Get(path), 0)
-        if !values.IsGap(seen) && now - seen < AvatarsRecheck() return .Some(strings.Copy(path))
+        if self.Checked().Has(path) && now - seen < AvatarsRecheck() return .Some(strings.Copy(path))
         if values.FileExists(path) {
             self.Checked().Set(strings.Copy(path), now)
             var failure Option<values.Fault> = .None
@@ -218,7 +218,7 @@ struct Avatars implements cells.Handle<Avatars> {
         return .None
     }
 
-    fn Fetch(self, ch messaging.Channel, url String, key String) void {
+    fn Fetch(self, ch messaging.ChatChannel, url String, key String) void {
         if self.Pending().Has(url) || self.Missing().Has(url) return
         discard self.Pending().Add(strings.Copy(url))
         var failure Option<values.Fault> = .None
@@ -282,7 +282,7 @@ fn AvatarsMaxAge() i64 { i64.From(3) * 86400000000 }
 
 fn AvatarsRecheck() i64 { i64.From(60) * 1000000 }
 
-fn AvatarsAuthorKey(ch messaging.Channel) String {
+fn AvatarsAuthorKey(ch messaging.ChatChannel) String {
     return "author\n" + ch.IdValue()
 }
 
@@ -453,11 +453,11 @@ struct Notifier implements cells.Handle<Notifier> {
         const replaces u32 = values.ValueOr<u32>(self.ByKey().Get(key), 0) if self.ByKey().Has(key) else 0
         var failure Option<values.Fault> = .None
         while true {
-            const reply = self.BusValue().Call(NotifierBus(), NotifierPath(), NotifierBus(), "Notify", appcore.VariantTuple([
+            const reply = self.BusValue().Call(NotifierBus(), NotifierPath(), NotifierBus(), "Notify", appcore.VariantTuple(appcore.VariantsOf([
                 appcore.VariantString(i18n.TrIn("singularity-messages", "Messages")), appcore.VariantUint32(replaces),
                 appcore.VariantString(cells.Or(image, "dev.sinty.messages")), appcore.VariantString(summary),
                 appcore.VariantString(cells.Join("\n", past)), appcore.VariantStrv(actions), hints.End(), appcore.VariantInt32(-1)
-            ]), "(u)", 5000) else fault {
+            ])), "(u)", 5000) else fault {
                 failure = .Some(fault)
                 break
             }
@@ -489,8 +489,8 @@ struct Notifier implements cells.Handle<Notifier> {
         discard self.Lines().Unset(key)
         discard self.Handlers().Unset(id)
         const owner = self.Clone()
-        fibers.Start(fn() void capture($owner) {
-            discard owner.BusValue().Call(NotifierBus(), NotifierPath(), NotifierBus(), "CloseNotification", appcore.VariantTuple([appcore.VariantUint32(id)]), "", 5000).IsOk()
+        fibers.Start(fn() void capture($owner, id) {
+            discard owner.BusValue().Call(NotifierBus(), NotifierPath(), NotifierBus(), "CloseNotification", appcore.VariantTuple(appcore.VariantsOf([appcore.VariantUint32(id)])), "", 5000)
         })
     }
 
@@ -500,7 +500,7 @@ struct Notifier implements cells.Handle<Notifier> {
         props.AddEntry(appcore.VariantString("count"), appcore.VariantVariant(appcore.VariantInt64(i64.From(count))))
         props.AddEntry(appcore.VariantString("count-visible"), appcore.VariantVariant(appcore.VariantBoolean(count > 0)))
         self.BusValue().Emit("/dev/sinty/messages/launcher", "com.canonical.Unity.LauncherEntry", "Update",
-            appcore.VariantTuple([appcore.VariantString("application://dev.sinty.messages.desktop"), props.End()]))
+            appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString("application://dev.sinty.messages.desktop"), props.End()])))
     }
 }
 

@@ -183,7 +183,7 @@ struct ChatAvatar implements cells.Handle<ChatAvatar> {
                 const tw = sinty.FloatOf(i64.From(texture.GetWidth()))
                 const th = sinty.FloatOf(i64.From(texture.GetHeight()))
                 const scale = numeric.Max(s / tw, s / th)
-                snap.AppendTexture(texture, x + (s - tw * scale) / 2.0, y + (s - th * scale) / 2.0, tw * scale, th * scale)
+                snap.AppendScaledTexture(texture, .Bilinear, x + (s - tw * scale) / 2.0, y + (s - th * scale) / 2.0, tw * scale, th * scale)
             }
             None: {
                 snap.AppendColor(avatarColor(self.Seed()), x, y, s, s)
@@ -210,15 +210,18 @@ struct ChatAvatar implements cells.Handle<ChatAvatar> {
     }
 
     fn drawInitials(self, snap sit.Snapshot, x f64, y f64, s f64) void {
-        const layout = self.base.CreatePangoLayout(self.Initials())
+        var layout = self.base.CreatePangoLayout(self.Initials())
         const fd = drawing.NewFontSpec()
         fd.SetWeight(sit.FontWeight.Bold)
         fd.SetAbsoluteSize(s * 0.38 * 1024.0)
-        layout.SetFont(fd)
+        layout.SetFontDescription(fd.Description())
         const size = layout.PixelSize()
         snap.Save()
         snap.Translate(x + (s - sinty.FloatOf(i64.From(size.Width))) / 2.0, y + (s - sinty.FloatOf(i64.From(size.Height))) / 2.0)
-        snap.AppendLayout(layout, whiteInk())
+        snap.AppendCairo(0.0, 0.0, sinty.FloatOf(i64.From(size.Width)), sinty.FloatOf(i64.From(size.Height)), fn(canvas sit.Canvas) void capture(&layout) {
+            canvas.SetSourceRgb(1.0, 1.0, 1.0)
+            sit.ShowLayout(canvas, &layout)
+        })
         snap.Restore()
     }
 }
@@ -228,7 +231,10 @@ fn whiteInk() sit.Rgba { sit.Rgba { Red = 1.0 Green = 1.0 Blue = 1.0 Alpha = 1.0
 fn avatarColor(seed String) sit.Rgba {
     const colors = ChatAvatarColors()
     const picked = colors.At(values.IntOfU32(values.Hash(seed) % values.UintOfI32(colors.Size())))
-    sit.ParseRgba(picked) else { return whiteInk() }
+    match sit.ParseRgba(picked) {
+        Some(found): found
+        None: whiteInk()
+    }
 }
 
 /// What a worker read of a picture: its bytes when it changed, or why it could not be read.
@@ -241,12 +247,12 @@ struct pictureRead {
 
 fn readPicture(path String, known u64) pictureRead {
     const info = platform.QueryInfo(platform.FileForPath(path), true) else fault {
-        return pictureRead { problem = fault.Message changed = false stamp = 0 data = bytes.FromText("") }
+        return pictureRead { problem = strings.Copy(fault.Message) changed = false stamp = 0 data = bytes.FromText("") }
     }
-    const stamp = values.UlongOfI64(info.GetModificationTime()) ^ values.UlongOfI64(info.GetSize())
+    const stamp = values.UlongOfI64(info.GetModificationDateTime().ToUnixUsec()) ^ values.UlongOfI64(info.GetSize())
     if stamp == known return pictureRead { problem = "" changed = false stamp = stamp data = bytes.FromText("") }
     const data = values.ReadFile(path) else fault {
-        return pictureRead { problem = fault.Message changed = false stamp = 0 data = bytes.FromText("") }
+        return pictureRead { problem = strings.Copy(fault.Message) changed = false stamp = 0 data = bytes.FromText("") }
     }
     pictureRead { problem = "" changed = true stamp = stamp data = data.Bytes() }
 }

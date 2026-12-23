@@ -134,8 +134,8 @@ struct Rest implements cells.Handle<Rest> {
     }
 
     fn Json(self, method String, url String, body jsondoc.Object, cancel streams.Cancellable) Result<RestReply, values.Fault> {
-        const gen = jsondoc.NewGenerator()
-        const node = jsondoc.NewNode(jsondoc.NodeType.Object)
+        var gen = jsondoc.NewGenerator()
+        var node = jsondoc.NewNode(jsondoc.NodeType.Object)
         node.SetObject(body)
         gen.SetRoot(node)
         const got = self.Ok(method, url, .Some("application/json"), .Some(gen.ToData()), cancel) else fault { return .Err(fault) }

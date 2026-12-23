@@ -9,6 +9,7 @@ import sinty.messaging
 import sinty.platform
 import sinty.values
 import sit
+import sit.gio
 import std.format
 import std.text as strings
 
@@ -223,7 +224,7 @@ struct Composer implements cells.Handle<Composer> {
             break
         }
         if !typeValue.IsNone() && gio.ContentTypeIsA(cells.OrEmpty(typeValue), "image/*") {
-            const pic = sit.NewPictureForFile(file)
+            const pic = sit.NewPictureForFile(file.GetUri())
             pic.SetContentFit(sit.ContentFit.Cover)
             pic.SetSizeRequest(72, 72)
             chip.SetChild(pic)
@@ -264,7 +265,7 @@ struct Composer implements cells.Handle<Composer> {
     fn SaveState(self) appcore.Variant {
         const files = appcore.NewVariantBuilder("as")
         for f in self.Pending().Items() {
-            files.AddValue(appcore.VariantString(sinty.MigrationPortablePath(f)))
+            files.AddValue(appcore.VariantString(sinty.MigrationPortablePath(cells.OrEmpty(f.GetPath()))))
         }
         return appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(self.Mode()), appcore.VariantString(self.Target().IdValue() if !self.Target().IsNull() else ""), appcore.VariantString(self.Text()), files.End()]))
     }
@@ -272,7 +273,7 @@ struct Composer implements cells.Handle<Composer> {
     fn Files(self) cells.List<String> {
         var all = cells.Texts()
         for f in self.Pending().Items() {
-            all.Add(sinty.MigrationPortablePath(f))
+            all.Add(sinty.MigrationPortablePath(cells.OrEmpty(f.GetPath())))
         }
         return all.Copy()
     }
@@ -342,7 +343,8 @@ struct Composer implements cells.Handle<Composer> {
         if formats.ContainGtype(sit.ContentTypeFileList()) {
             const owner = self.Clone()
             clipboard.ReadFilesAsync(.None, fn(source sit.Clipboard, $result sit.ClipboardReadResult) void capture($owner) {
-                const list = source.ReadFilesFinish($result) else { return }
+                const taken = source.ReadFilesFinish($result) else { return }
+                var list = $taken
                 for index in range(0, list.Len(), 1) {
                     const address = list.At(index, fn(item String) String { strings.Copy(item) }) else { break }
                     owner.AddFile(chosenFile(address))
@@ -506,7 +508,7 @@ fn NewComposer() Composer {
     const chooser = sit.NewEmojiChooser()
     const typing = made.Clone()
     discard chooser.OnEmojiPicked(fn(emoji String) void capture($typing) {
-        typing.View().GetBuffer().InsertAtCursor(emoji)
+        typing.View().GetBuffer().InsertAtCursor(emoji, -1)
         discard typing.View().GrabFocus()
     })
     made.SetEmojiBtn(sit.NewMenuButton())

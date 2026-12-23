@@ -181,12 +181,12 @@ struct GroupsProvider implements cells.Handle<GroupsProvider> {
         return "system-users-symbolic"
     }
 
-    fn Discover(self) Result<cells.List<messaging.Channel>, values.Fault> {
+    fn Discover(self) Result<cells.List<messaging.ChatChannel>, values.Fault> {
         if self.Channel().IsNull() {
             self.SetChannel(NewGroupsChannel(self.Engine()))
             SetGroupsProviderInstance(self.Channel())
         }
-        const list = cells.Handles<messaging.Channel>()
+        const list = cells.Handles<messaging.ChatChannel>()
         list.Add(self.Channel().base.Clone())
         return .Ok(list)
     }
@@ -211,7 +211,7 @@ fn freshGroupsProvider() GroupsProvider {
 fn implementGroupsProvider(provider GroupsProvider) void {
     const weak = provider.base.Weak()
     const cell = provider.cell.Clone()
-    provider.base.Implement(provider.IdValue(), provider.Name(), provider.IconName(), fn() Result<cells.List<messaging.Channel>, values.Fault> capture($weak, $cell) {
+    provider.base.Implement(provider.IdValue(), provider.Name(), provider.IconName(), fn() Result<cells.List<messaging.ChatChannel>, values.Fault> capture($weak, $cell) {
         GroupsProvider { base = weak.Get() cell = cell.Clone() }.Discover()
     })
 }
@@ -245,7 +245,7 @@ struct groupsChannelData {
 }
 
 struct GroupsChannel implements cells.Handle<GroupsChannel> {
-    base messaging.Channel
+    base messaging.ChatChannel
     cell cells.Cell<groupsChannelData>
 
     fn Clone(self) GroupsChannel { GroupsChannel { base = self.base.Clone() cell = self.cell.Clone() } }
@@ -392,7 +392,7 @@ struct GroupsChannel implements cells.Handle<GroupsChannel> {
         }
     }
 
-    fn OnReceived(self, ch messaging.Channel, conversation String, m messaging.Message) void {
+    fn OnReceived(self, ch messaging.ChatChannel, conversation String, m messaging.Message) void {
         if ch.IdValue() == GroupsChannelNearby() || ch.IdValue() == GroupsChannelSocket() || ch.IdValue() == self.base.IdValue() return
         if m.Outgoing() || m.System() return
         for g in self.Groups().Values().Items() {
@@ -688,7 +688,7 @@ fn NewGroupsChannel(engine Engine) GroupsChannel {
     made.SetPath(values.JoinPath([values.UserDataDirectory(), "singularity", "messages", "groups.json"]))
     made.Load()
     const owner = made.Clone()
-    discard engine.OnReceived(fn(value1 messaging.Channel, value2 String, value3 messaging.Message) void capture($owner) { discard owner.OnReceived(value1, value2, value3) })
+    discard engine.OnReceived(fn(value1 messaging.ChatChannel, value2 String, value3 messaging.Message) void capture($owner) { discard owner.OnReceived(value1, value2, value3) })
     made.HookSources()
     const owner2 = made.Clone()
     discard engine.OnChannelsChanged(fn() void capture($owner2) { discard owner2.HookSources() })

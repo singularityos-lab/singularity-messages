@@ -13,13 +13,13 @@ import std.text as strings
 import texts
 
 struct newConversationDialogStarted {
-    channel messaging.Channel
+    channel messaging.ChatChannel
     conversation String
 }
 
 struct newConversationDialogData {
     engine Engine
-    choices cells.List<messaging.Channel>
+    choices cells.List<messaging.ChatChannel>
     serviceValue Option<sinty.ChoiceButton>
     search Option<sit.SearchEntry>
     results Option<sit.ListBox>
@@ -47,9 +47,9 @@ struct NewConversationDialog implements cells.Handle<NewConversationDialog> {
 
     fn SetEngine(self, value Engine) void { self.cell.Edit(fn(&data newConversationDialogData) void capture(value) { data.engine = value.Clone() }) }
 
-    fn Choices(self) cells.List<messaging.Channel> { cells.Read(self.cell, fn(data newConversationDialogData) cells.List<messaging.Channel> { data.choices.Clone() }) }
+    fn Choices(self) cells.List<messaging.ChatChannel> { cells.Read(self.cell, fn(data newConversationDialogData) cells.List<messaging.ChatChannel> { data.choices.Clone() }) }
 
-    fn SetChoices(self, value cells.List<messaging.Channel>) void { self.cell.Edit(fn(&data newConversationDialogData) void capture(value) { data.choices = value.Clone() }) }
+    fn SetChoices(self, value cells.List<messaging.ChatChannel>) void { self.cell.Edit(fn(&data newConversationDialogData) void capture(value) { data.choices = value.Clone() }) }
 
     fn Service(self) sinty.ChoiceButton { cells.Read(self.cell, fn(data newConversationDialogData) sinty.ChoiceButton { values.Must(data.serviceValue) }) }
 
@@ -75,9 +75,9 @@ struct NewConversationDialog implements cells.Handle<NewConversationDialog> {
 
     fn SetSearchId(self, value u32) void { self.cell.Edit(fn(&data newConversationDialogData) void capture(value) { data.searchId = value }) }
 
-    fn OnStarted(self, $handler fn(messaging.Channel, String) void) u64 { cells.Read(self.cell, fn(data newConversationDialogData) cells.Signal<newConversationDialogStarted> { data.startedEvent.Clone() }).Connect(fn(value newConversationDialogStarted) void capture($handler) { handler(value.channel, value.conversation) }) }
+    fn OnStarted(self, $handler fn(messaging.ChatChannel, String) void) u64 { cells.Read(self.cell, fn(data newConversationDialogData) cells.Signal<newConversationDialogStarted> { data.startedEvent.Clone() }).Connect(fn(value newConversationDialogStarted) void capture($handler) { handler(value.channel, value.conversation) }) }
 
-    fn EmitStarted(self, channel messaging.Channel, conversation String) void { cells.Read(self.cell, fn(data newConversationDialogData) cells.Signal<newConversationDialogStarted> { data.startedEvent.Clone() }).Emit(newConversationDialogStarted { channel = channel.Clone() conversation = strings.Copy(conversation) }) }
+    fn EmitStarted(self, channel messaging.ChatChannel, conversation String) void { cells.Read(self.cell, fn(data newConversationDialogData) cells.Signal<newConversationDialogStarted> { data.startedEvent.Clone() }).Emit(newConversationDialogStarted { channel = channel.Clone() conversation = strings.Copy(conversation) }) }
 
     fn ForgetStarted(self, id u64) void { cells.Read(self.cell, fn(data newConversationDialogData) cells.Signal<newConversationDialogStarted> { data.startedEvent.Clone() }).Disconnect(id) }
 
@@ -85,7 +85,7 @@ struct NewConversationDialog implements cells.Handle<NewConversationDialog> {
         cells.Read(self.cell, fn(data newConversationDialogData) cells.Signal<newConversationDialogStarted> { data.startedEvent.Clone() }).Disconnect(id)
     }
 
-    fn Current(self) messaging.Channel {
+    fn Current(self) messaging.ChatChannel {
         const i = self.Service().Selected()
         return self.Choices().At(values.IntOfU32(i)) if i < values.UintOfI32(self.Choices().Size()) else messaging.NoChannel()
     }
@@ -178,7 +178,7 @@ fn newConversationDialogFields() newConversationDialogData {
 
     newConversationDialogData {
         engine = NoEngine()
-        choices = cells.Handles<messaging.Channel>()
+        choices = cells.Handles<messaging.ChatChannel>()
         serviceValue = .None
         search = .None
         results = .None
