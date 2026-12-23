@@ -530,7 +530,15 @@ fn TalkChannelPathEscape(path String) String {
 @threadlocal
 var talkChannels cells.Map<String, weakTalkChannel> = cells.TextMap<weakTalkChannel>(fn(value weakTalkChannel) weakTalkChannel { value.Clone() })
 
-fn rememberTalkChannel(made TalkChannel) void { talkChannels.With(fn(table cells.Map<String, weakTalkChannel>) void capture(made) { table.Set(format.U64(made.base.Id()), weakTalkChannelOf(made)) }) }
+/// Remembers the channel of the provider and forgets those that are gone.
+fn rememberTalkChannel(made TalkChannel) void {
+    talkChannels.With(fn(table cells.Map<String, weakTalkChannel>) void capture(made) {
+        for key in table.Keys().Copy().Items() {
+            if table.At(key).base.Get().IsNull() { discard table.Unset(key) }
+        }
+        table.Set(format.U64(made.base.Id()), weakTalkChannelOf(made))
+    })
+}
 
 /// The channel of the provider behind a plain channel, or none.
 fn TalkChannelOf(ch messaging.ChatChannel) TalkChannel {

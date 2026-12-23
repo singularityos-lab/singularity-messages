@@ -279,7 +279,7 @@ fn NewNewConversationDialog(app sit.Application, parent sit.Window, engine Engin
         }
     }
     const owner6 = made.Clone()
-    discard made.Service().Button.OnNotify("selected", fn() void capture($owner6) {
+    made.Service().OnSelected(fn(_index u32) void capture($owner6) {
         owner6.QueueSearch()
     })
     if made.Choices().Size() == 0 {

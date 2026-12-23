@@ -891,6 +891,7 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
             self.Thread().Remove(values.Must(child))
             sit.ReleaseWidget(values.Must(child))
         }
+        self.ThreadRows().Clear()
         const c = self.Engine().FindConversation(self.OpenChannel().IdValue(), self.OpenConversation())
         const group = !c.IsNull() && c.Kind() != messaging.ConversationKind.Direct
         var lastDay = ""

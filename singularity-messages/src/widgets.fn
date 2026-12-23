@@ -633,7 +633,7 @@ struct MessageRow implements cells.Handle<MessageRow> {
         const btn = sit.NewButton()
         btn.AddCssClass("messages-attachment")
         const box = sit.NewBox(sit.Orientation.Horizontal, 8)
-        const icon = sit.NewImageFromGicon(sinty.ContentTypeIcon(a.Mime()))
+        const icon = sit.NewImageFromGicon(sinty.ContentTypeIcon(a.Mime() if a.Mime() != "" else "application/octet-stream"))
         icon.SetPixelSize(32)
         box.Append(icon)
         const textsValue = sit.NewBox(sit.Orientation.Vertical, 0)

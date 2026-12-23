@@ -820,6 +820,7 @@ fn main(args [String]) i32 {
         Some(status): { return status }
         None: {}
     }
+    sinty.SetServiceIdle(30000)
     sinty.RunApp<messagesProgram>("dev.sinty.messages", "singularity-messages", tr("Messages"), true, args,
         fn(host sinty.AppHost) messagesProgram { messagesProgram { app = NewMessagesApp(host) exports = .None sharing = .None } })
 }

@@ -266,7 +266,7 @@ struct Composer implements cells.Handle<Composer> {
     fn SaveState(self) appcore.Variant {
         const files = appcore.NewVariantBuilder("as")
         for f in self.Pending().Items() {
-            files.AddValue(appcore.VariantString(sinty.MigrationPortablePath(cells.OrEmpty(f.GetPath()))))
+            files.AddValue(appcore.VariantString(sinty.MigrationPortablePath(cells.Or(f.GetPath(), f.GetUri()))))
         }
         return appcore.VariantTuple(appcore.VariantsOf([appcore.VariantString(self.Mode()), appcore.VariantString(self.Target().IdValue() if !self.Target().IsNull() else ""), appcore.VariantString(self.Text()), files.End()]))
     }
@@ -274,7 +274,7 @@ struct Composer implements cells.Handle<Composer> {
     fn Files(self) cells.List<String> {
         var all = cells.Texts()
         for f in self.Pending().Items() {
-            all.Add(sinty.MigrationPortablePath(cells.OrEmpty(f.GetPath())))
+            all.Add(sinty.MigrationPortablePath(cells.Or(f.GetPath(), f.GetUri())))
         }
         return all.Copy()
     }
@@ -308,7 +308,7 @@ struct Composer implements cells.Handle<Composer> {
                 path = .Some(entry.GetString())
             }
             if !(!entry.IsNull()) break
-            self.AddFile(platform.FileForPath(sinty.MigrationLocalPath(cells.OrEmpty(path))))
+            self.AddFile(chosenFile(sinty.MigrationLocalPath(cells.OrEmpty(path))))
         }
     }
 
@@ -410,7 +410,7 @@ struct Composer implements cells.Handle<Composer> {
 }
 
 /// The file behind a path or an address.
-fn chosenFile(place String) platform.File { if strings.StartsWith(place, "file:") { platform.FileForUri(place) } else { platform.FileForPath(place) } }
+fn chosenFile(place String) platform.File { if !strings.StartsWith(place, "/") && strings.Contains(place, "://") { platform.FileForUri(place) } else { platform.FileForPath(place) } }
 
 fn NoComposer() Composer { Composer { native = .None cell = cells.NullCell<composerData>() } }
 
@@ -425,7 +425,7 @@ fn composerFields() composerData {
         contextLabel = .None
         trayScroll = .None
         tray = .None
-        pending = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { false })
+        pending = cells.NewList<platform.File>(fn(value platform.File) platform.File { value.Clone() }, fn(left platform.File, right platform.File) bool { left.Equal(right) })
         attachments = true
         mode = ""
         target = messaging.NoMessage()
