@@ -168,7 +168,6 @@ fn StoreReadJson(path String) jsondoc.Object {
             break
         }
         text = .Some(got.Text())
-        if !true return jsondoc.NoObject()
         const parser = jsondoc.NewParser()
         const got2 = parser.LoadFromData(cells.OrEmpty(text)) else fault {
             failure = .Some(fault)

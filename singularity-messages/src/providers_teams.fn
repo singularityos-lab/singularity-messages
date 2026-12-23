@@ -385,7 +385,7 @@ struct TeamsChannel implements cells.Handle<TeamsChannel> {
             const got = platform.QueryInfo(file, true) else fault { return .Err(fault) }
             const info = got.Clone()
             const found = gio.ContentTypeGetMimeType(cells.Or(info.GetContentType(), ""))
-            const typeValue = strings.Copy(found) if !false else ""
+            const typeValue = strings.Copy(found)
             if !strings.StartsWith(typeValue, "image/") {
                 return .Err(values.NewFault("Singularity.Messaging.MessagingError.NOT_SUPPORTED", i18n.Fill1(i18n.TrIn("singularity-messages", "Teams chats only accept images here: %s"), cells.OrEmpty(file.GetBasename()))))
             }

@@ -465,7 +465,6 @@ struct GroupsChannel implements cells.Handle<GroupsChannel> {
                 break
             }
             text = .Some(got.Text())
-            if !true return
             const parser = jsondoc.NewParser()
             const got2 = parser.LoadFromData(cells.OrEmpty(text)) else fault {
                 failure = .Some(fault)

@@ -356,7 +356,7 @@ struct TalkChannel implements cells.Handle<TalkChannel> {
         const info = got2.Clone()
         const source = accountweb.NewUploadSource(file, 0, info.GetSize())
         const found = gio.ContentTypeGetMimeType(cells.Or(info.GetContentType(), "application/octet-stream"))
-        const typeValue = strings.Copy(found) if !false else "application/octet-stream"
+        const typeValue = strings.Copy(found) if found != "" else "application/octet-stream"
         const got3 = accountweb.SendFile(
             self.Rest().Http(), "PUT", folder + "/" + TalkChannelEsc(target), .Some(strings.Copy(typeValue)), source,
             cells.NullMap<String, String>(), true, fn(sent i64, total i64) void { discard sent discard total }, cancel
