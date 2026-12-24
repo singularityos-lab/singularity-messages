@@ -164,6 +164,7 @@ fn GroupAvatarCompose(paths cells.List<String>, target String) Result<bool, valu
         const tw = tex.GetWidth()
         const th = tex.GetHeight()
         const pixels = tex.Download(sit.MemoryFormat.B8G8R8A8_PREMULTIPLIED) else problem { return .Err(values.NewFault("GLib.IOError.FAILED", problem.Message)) }
+        sit.ReleasePaintable(tex)
         const sit.DownloadedPixels { Data Stride } = pixels
         const src = values.OctetsOfBytes(Data)
         const rowBytes = values.IntOfU64(Stride)
@@ -186,7 +187,9 @@ fn GroupAvatarCompose(paths cells.List<String>, target String) Result<bool, valu
         }
     }
     const result = sit.NewMemoryTexture(GroupAvatarSize(), GroupAvatarSize(), sit.MemoryFormat.B8G8R8A8_PREMULTIPLIED, outPx.ToBytes(), values.UlongOfI32(stride))
-    if !result.SaveToPng(target) {
+    const saved = result.SaveToPng(target)
+    sit.ReleasePaintable(result)
+    if !saved {
         return .Err(values.NewFault("GLib.IOError.FAILED", "could not write " + target))
     }
     .Ok(true)

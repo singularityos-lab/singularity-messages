@@ -1168,7 +1168,10 @@ struct MessagesWindow implements cells.Handle<MessagesWindow> {
             const read = fibers.InWorker<pictureRead>(fn() pictureRead capture($asked) { readPicture(asked, 0) })
             found = decodePicture(read)
             if found.IsNone() return
-            if self.Previews().Size() > 96 { self.Previews().Clear() }
+            if self.Previews().Size() > 96 {
+                for old in self.Previews().Values().Items() { sit.ReleasePaintable(old) }
+                self.Previews().Clear()
+            }
             self.Previews().Set(strings.Copy(place), values.Must(found))
         }
         const texture = values.Must(found)
