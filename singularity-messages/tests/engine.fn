@@ -36,7 +36,7 @@ struct fakeChannel {
         made.SetIdValue("c1")
         made.SetTitle(title)
         made.SetActivity(activity)
-        cells.Read(self.cell, fn(data fakeData) cells.List<messaging.Conversation> { data.conversations.Clone() }).Add(made)
+        cells.Read(self.cell, fn(data fakeData) cells.List<messaging.Conversation> { data.conversations.Clone() }).Add(made.Clone())
     }
 
     fn Add(self, id String, author String, text String, time i64) messaging.Message {
@@ -73,7 +73,7 @@ fn newFakeChannel() fakeChannel {
     base.SetTitle("Fake")
     base.SetSelfId("me")
     base.SetFeatures(2 | 4 | 32)
-    const made = fakeChannel { base = base cell = cells.NewCell(fakeData {
+    const made = fakeChannel { base = base.Clone() cell = cells.NewCell(fakeData {
         conversations = cells.Handles<messaging.Conversation>() log = cells.Handles<messaging.Message>() offline = false sent = 0 failing = ""
     }) }
     const listing = made.cell.Clone()
@@ -96,10 +96,8 @@ fn newFakeChannel() fakeChannel {
         },
         fn(_conversation String, text String, _replyTo Option<String>, _cancel streams.Cancellable) Result<messaging.Message, values.Fault> capture($writing) {
             if cells.Read(writing, fn(data fakeData) bool { data.offline }) { return .Err(networkFault("offline")) }
-            const count = writing.Edit(fn(&data fakeData) i32 {
-                data.sent += 1
-                data.sent
-            })
+            writing.Edit(fn(&data fakeData) void { data.sent += 1 })
+            const count = cells.Read(writing, fn(data fakeData) i32 { data.sent })
             const made = messageOf("s" + format.I32(count), "me", text, values.RealMicros() / 1000000)
             cells.Read(writing, fn(data fakeData) cells.List<messaging.Message> { data.log.Clone() }).Add(made.Clone())
             .Ok(made)
@@ -191,7 +189,7 @@ test "messages merge and survive in the archive" {
         copy.SetAuthorName(m.AuthorName())
         copy.SetOutgoing(m.Outgoing())
         copy.SetEdited(m.Edited())
-        same.Add(copy)
+        same.Add(copy.Clone())
     }
     engine.Merge(channel.base, "c1", same, false)
     expect(changes.Get() == 0)
@@ -207,19 +205,20 @@ test "messages merge and survive in the archive" {
 
 fn solid(width i32, height i32, red u8, green u8, blue u8) sit.Texture {
     const pixels = values.NewOctets(width * height * 4)
-    for at in range(0, width * height) {
+    for at in range(0, width * height, 1) {
         pixels.Set(at * 4, blue)
         pixels.Set(at * 4 + 1, green)
         pixels.Set(at * 4 + 2, red)
         pixels.Set(at * 4 + 3, 255)
     }
-    sit.NewMemoryTexture(width, height, sit.MemoryFormat.B8G8R8A8_PREMULTIPLIED, pixels.Bytes(), values.UlongOfI32(width * 4))
+    sit.NewMemoryTexture(width, height, sit.MemoryFormat.B8G8R8A8_PREMULTIPLIED, pixels.ToBytes(), values.UlongOfI32(width * 4))
 }
 
 fn expectPixel(texture sit.Texture, x i32, y i32, red u8, blue u8) void {
     const read = texture.Download(sit.MemoryFormat.B8G8R8A8_PREMULTIPLIED) else { panic("the picture has no pixels") }
     const at = y * values.IntOfU64(read.Stride) + x * 4
-    if avatarByte(read.Data, at + 2) != red || avatarByte(read.Data, at + 1) != 0 || avatarByte(read.Data, at) != blue { panic("a pixel has another colour") }
+    const data = values.OctetsOfBytes(read.Data)
+    if data.At(at + 2) != red || data.At(at + 1) != 0 || data.At(at) != blue { panic("a pixel has another colour") }
 }
 
 test "the avatar of a group shows its members side by side" {
@@ -303,7 +302,7 @@ test "an error that repeats is reported once" {
     const heard = reports.Clone()
     discard engine.OnProblem(fn(_channel String, _message String) void capture($heard) { heard.Set(heard.Get() + 1) })
     channel.SetFailing("no registration")
-    for _turn in range(0, 3) { refresh(engine, channel) }
+    for _turn in range(0, 3, 1) { refresh(engine, channel) }
     expect(reports.Get() == 1)
     expect(channel.base.Attention() == "!no registration")
     channel.SetFailing("")
