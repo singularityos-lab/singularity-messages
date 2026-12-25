@@ -72,6 +72,7 @@ if get_option('legacy_vala')
   configure_file(input: 'legacy/examples/echo/echo.plugin', output: 'echo.plugin', copy: true)
 elif foundation_binary == ''
   foundationc = find_program('foundationc')
+  run_command('foundation', 'package', 'prepare', meson.current_source_dir() / 'singularity-messages', check: true)
   custom_target('singularity-messages',
     output: 'singularity-messages',
     command: [foundationc, 'build', meson.current_source_dir() / 'singularity-messages',

@@ -7,8 +7,8 @@ native_library c
 native_name messages-echo
 target linux
 source src
-dependency sit 1.0.0 path ../../../libsinty-own/sit/foundation/sit
-dependency sinty.cells 0.1.0 path ../../../libsinty-own/repo/cells
-dependency sinty.messaging 0.1.0 path ../../../libsinty-own/repo/messaging
-dependency sinty.streams 0.1.0 path ../../../libsinty-own/repo/streams
-dependency sinty.values 0.1.0 path ../../../libsinty-own/repo/values
+dependency sit ^1.0.0 registry foundation
+dependency sinty.cells ^0.1.0 registry foundation
+dependency sinty.messaging ^0.1.0 registry foundation
+dependency sinty.streams ^0.1.0 registry foundation
+dependency sinty.values ^0.1.0 registry foundation
