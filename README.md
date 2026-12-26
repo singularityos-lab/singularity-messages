@@ -2,9 +2,9 @@
 
 > [!IMPORTANT]
 > Report bugs and request features in the
-> [Singularity Desktop tracker](https://github.com/singularityos-lab/singularity-desktop/issues/new/choose).
+> [Sinty Desktop tracker](https://github.com/singularityos-lab/singularity-desktop/issues/new/choose).
 
-Messages for the [Singularity Desktop Environment](https://github.com/singularityos-lab): chat on Nextcloud Talk, Google Chat, Teams, SMS from a paired phone and nearby devices in one place.
+Messages for the [Sinty Desktop Environment](https://github.com/singularityos-lab): chat on Nextcloud Talk, Google Chat, Teams, SMS from a paired phone and nearby devices in one place.
 
 ## Requirements
 
