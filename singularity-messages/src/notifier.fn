@@ -8,10 +8,11 @@ import sinty.messaging
 import sinty.platform
 import sinty.streams
 import sinty.values
+import std.shared
 import std.text as strings
 
 struct notificationActivatedData {
-    run fn(String) void
+    run shared.Shared<fn(String) void>
 }
 
 struct NotificationActivated implements cells.Handle<NotificationActivated> {
@@ -25,17 +26,18 @@ struct NotificationActivated implements cells.Handle<NotificationActivated> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, actionValue String) void { self.cell.With(fn(data notificationActivatedData) void capture(actionValue) { runNotificationActivated(data.run, actionValue) }) }
+    fn Call(self, actionValue String) void {
+        const held = cells.Read(self.cell, fn(data notificationActivatedData) shared.Shared<fn(String) void> { data.run.Clone() })
+        held.With(fn(run fn(String) void) void capture(actionValue) { run(actionValue) })
+    }
 }
 
 fn NoNotificationActivated() NotificationActivated { NotificationActivated { cell = cells.NullCell<notificationActivatedData>() } }
 
-fn NewNotificationActivated($run fn(String) void) NotificationActivated { NotificationActivated { cell = cells.NewCell<notificationActivatedData>(notificationActivatedData { run = run }) } }
-
-fn runNotificationActivated(call fn(String) void, actionValue String) void { call(actionValue) }
+fn NewNotificationActivated($run fn(String) void) NotificationActivated { NotificationActivated { cell = cells.NewCell<notificationActivatedData>(notificationActivatedData { run = shared.New<fn(String) void>($run) }) } }
 
 struct notificationRepliedData {
-    run fn(String) void
+    run shared.Shared<fn(String) void>
 }
 
 struct NotificationReplied implements cells.Handle<NotificationReplied> {
@@ -49,14 +51,15 @@ struct NotificationReplied implements cells.Handle<NotificationReplied> {
 
     fn Id(self) u64 { self.cell.Id() }
 
-    fn Call(self, text String) void { self.cell.With(fn(data notificationRepliedData) void capture(text) { runNotificationReplied(data.run, text) }) }
+    fn Call(self, text String) void {
+        const held = cells.Read(self.cell, fn(data notificationRepliedData) shared.Shared<fn(String) void> { data.run.Clone() })
+        held.With(fn(run fn(String) void) void capture(text) { run(text) })
+    }
 }
 
 fn NoNotificationReplied() NotificationReplied { NotificationReplied { cell = cells.NullCell<notificationRepliedData>() } }
 
-fn NewNotificationReplied($run fn(String) void) NotificationReplied { NotificationReplied { cell = cells.NewCell<notificationRepliedData>(notificationRepliedData { run = run }) } }
-
-fn runNotificationReplied(call fn(String) void, text String) void { call(text) }
+fn NewNotificationReplied($run fn(String) void) NotificationReplied { NotificationReplied { cell = cells.NewCell<notificationRepliedData>(notificationRepliedData { run = shared.New<fn(String) void>($run) }) } }
 
 struct avatarsData {
     dir String
