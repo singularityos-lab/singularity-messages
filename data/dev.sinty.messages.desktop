@@ -1,6 +1,10 @@
 [Desktop Entry]
 Name=Messages
+Name[es]=Mensajes
+Name[it]=Messaggi
 Comment=Chat on Nextcloud Talk, Google Chat, Teams and more in one place
+Comment[es]=Chatea en Nextcloud Talk, Google Chat, Teams y más en un solo lugar
+Comment[it]=Chatta su Nextcloud Talk, Google Chat, Teams e altri in un solo posto
 Exec=singularity-messages %U
 Icon=dev.sinty.messages
 Terminal=false
@@ -8,9 +12,13 @@ Type=Application
 Categories=Network;Chat;InstantMessaging;
 X-Sinty-FormFactors=desktop;tablet;phone
 Keywords=chat;messages;talk;nextcloud;teams;google;sms;im;
+Keywords[es]=chat;mensajes;talk;nextcloud;teams;google;sms;im;
+Keywords[it]=chat;messaggi;talk;nextcloud;teams;google;sms;im;
 StartupWMClass=dev.sinty.messages
 Actions=new-conversation;
 
 [Desktop Action new-conversation]
 Name=New Conversation
+Name[es]=Conversación nueva
+Name[it]=Nuova conversazione
 Exec=singularity-messages --new-conversation

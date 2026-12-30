@@ -1,0 +1,408 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: singularity-messages\n"
+"Language: it\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#, c-format
+msgid "%s created the group"
+msgstr "%s ha creato il gruppo"
+
+#, c-format
+msgid "%s is not reachable"
+msgstr "%s non è raggiungibile"
+
+#, c-format
+msgid "%s, %d unread, %s"
+msgstr "%s, %d non letti, %s"
+
+#, c-format
+msgid "%s: allow Messages to read and send your Teams chats"
+msgstr "%s: consenti a Messaggi di leggere e inviare le tue chat di Teams"
+
+msgid "Accounts"
+msgstr "Account"
+
+msgid "All Caught Up"
+msgstr "Hai letto tutto"
+
+msgid "All Conversations"
+msgstr "Tutte le conversazioni"
+
+msgid "Allow Teams Chats"
+msgstr "Consenti le chat di Teams"
+
+msgid "Attach Files"
+msgstr "Allega file"
+
+msgid "Attachment"
+msgstr "Allegato"
+
+#, c-format
+msgid "Can't delete the chat: %s"
+msgstr "Impossibile eliminare la chat: %s"
+
+#, c-format
+msgid "Can't send %s: %s"
+msgstr "Impossibile inviare %s: %s"
+
+#, c-format
+msgid "Can't send the images: %s"
+msgstr "Impossibile inviare le immagini: %s"
+
+msgid "Can't start the conversation."
+msgstr "Impossibile iniziare la conversazione."
+
+msgid "Cancel"
+msgstr "Annulla"
+
+msgid "Chat"
+msgstr "Chat"
+
+msgid "Chats from Nextcloud Talk, Google Chat, Microsoft Teams, your phone and nearby computers."
+msgstr "Chat di Nextcloud Talk, Google Chat, Microsoft Teams, del telefono e dei computer vicini."
+
+msgid "Chats from accounts in Settings load automatically"
+msgstr "Le chat degli account in Impostazioni si caricano da sole"
+
+msgid "Close Window"
+msgstr "Chiudi finestra"
+
+msgid "Connect an Online Account"
+msgstr "Collega un account online"
+
+msgid "Connected"
+msgstr "Connesso"
+
+msgid "Conversation"
+msgstr "Conversazione"
+
+msgid "Conversation or message deleted"
+msgstr "Conversazione o messaggio eliminato"
+
+msgid "Conversation updated"
+msgstr "Conversazione aggiornata"
+
+msgid "Conversations"
+msgstr "Conversazioni"
+
+msgid "Copy Text"
+msgstr "Copia testo"
+
+msgid "Create Group"
+msgstr "Crea gruppo"
+
+msgid "Delete"
+msgstr "Elimina"
+
+msgid "Delete Chat"
+msgstr "Elimina chat"
+
+msgid "Delete for Everyone"
+msgstr "Elimina per tutti"
+
+#, c-format
+msgid "Delete “%s”?"
+msgstr "Eliminare “%s”?"
+
+msgid "Direct Message"
+msgstr "Messaggio diretto"
+
+msgid "Discard"
+msgstr "Scarta"
+
+#, c-format
+msgid "Downloading %s…"
+msgstr "Scaricamento di %s…"
+
+msgid "Edit"
+msgstr "Modifica"
+
+msgid "Editing your message"
+msgstr "Modifica del messaggio"
+
+msgid "File"
+msgstr "File"
+
+msgid "Group"
+msgstr "Gruppo"
+
+msgid "Groups"
+msgstr "Gruppi"
+
+msgid "Groups are still loading. Try again in a moment."
+msgstr "I gruppi sono ancora in caricamento. Riprova tra un momento."
+
+msgid "Groups use existing conversations. Start one first."
+msgstr "I gruppi usano conversazioni esistenti. Iniziane prima una."
+
+msgid "Hides the chat until a new message arrives."
+msgstr "Nasconde la chat finché non arriva un nuovo messaggio."
+
+msgid "Image"
+msgstr "Immagine"
+
+msgid "Insert Emoji"
+msgstr "Inserisci emoji"
+
+msgid "Leaves the conversation and removes it from the list."
+msgstr "Lascia la conversazione e la rimuove dall'elenco."
+
+msgid "Local Integrations"
+msgstr "Integrazioni locali"
+
+msgid "Mark All as Read"
+msgstr "Segna tutto come letto"
+
+msgid "Mark as Read"
+msgstr "Segna come letto"
+
+msgid "Members"
+msgstr "Membri"
+
+msgid "Message"
+msgstr "Messaggio"
+
+msgid "Messages"
+msgstr "Messaggi"
+
+msgid "Muted"
+msgstr "Audio disattivato"
+
+msgid "Name"
+msgstr "Nome"
+
+msgid "Name, address or phone number"
+msgstr "Nome, indirizzo o numero di telefono"
+
+msgid "Nearby Computer"
+msgstr "Computer vicino"
+
+msgid "Nearby Computers"
+msgstr "Computer vicini"
+
+msgid "New Conversation"
+msgstr "Nuova conversazione"
+
+msgid "New Conversation (Ctrl+N)"
+msgstr "Nuova conversazione (Ctrl+N)"
+
+msgid "New Group"
+msgstr "Nuovo gruppo"
+
+msgid "Next Conversation"
+msgstr "Conversazione successiva"
+
+msgid "No Conversation Selected"
+msgstr "Nessuna conversazione selezionata"
+
+msgid "No Conversations Yet"
+msgstr "Ancora nessuna conversazione"
+
+msgid "No Results"
+msgstr "Nessun risultato"
+
+#, c-format
+msgid "No conversation matches \"%s\"."
+msgstr "Nessuna conversazione corrisponde a \"%s\"."
+
+msgid "No conversation selected."
+msgstr "Nessuna conversazione selezionata."
+
+msgid "No conversations yet."
+msgstr "Ancora nessuna conversazione."
+
+msgid "No modem"
+msgstr "Nessun modem"
+
+msgid "None of your accounts can start new conversations here."
+msgstr "Nessuno dei tuoi account può iniziare nuove conversazioni qui."
+
+#, c-format
+msgid "Not delivered to %s: %s"
+msgstr "Non consegnato a %s: %s"
+
+msgid "Not sent"
+msgstr "Non inviato"
+
+msgid "Not sent. Try Again"
+msgstr "Non inviato. Riprova"
+
+#, c-format
+msgid "Not sent: %s"
+msgstr "Non inviato: %s"
+
+msgid "Offline"
+msgstr "Non in linea"
+
+msgid "Online Accounts…"
+msgstr "Account online…"
+
+msgid "Only some people can write here"
+msgstr "Solo alcune persone possono scrivere qui"
+
+msgid "Open"
+msgstr "Apri"
+
+#, c-format
+msgid "Open %s"
+msgstr "Apri %s"
+
+msgid "Open in New Window"
+msgstr "Apri in una nuova finestra"
+
+msgid "Pair a Phone"
+msgstr "Associa un telefono"
+
+msgid "People"
+msgstr "Persone"
+
+msgid "Phone (SMS)"
+msgstr "Telefono (SMS)"
+
+msgid "Pin to Top"
+msgstr "Fissa in alto"
+
+msgid "Pinned"
+msgstr "Fissate"
+
+msgid "Previous Conversation"
+msgstr "Conversazione precedente"
+
+msgid "Quit"
+msgstr "Esci"
+
+msgid "React"
+msgstr "Reagisci"
+
+msgid "Read and send text messages from your phone with Nearby"
+msgstr "Leggi e invia messaggi di testo dal telefono con Nearby"
+
+msgid "Refresh"
+msgstr "Aggiorna"
+
+msgid "Refresh (Ctrl+R)"
+msgstr "Aggiorna (Ctrl+R)"
+
+msgid "Remove"
+msgstr "Rimuovi"
+
+msgid "Reply"
+msgstr "Rispondi"
+
+#, c-format
+msgid "Replying to %s: %s"
+msgstr "Risposta a %s: %s"
+
+msgid "Request refused. Check the account in Settings."
+msgstr "Richiesta rifiutata. Controlla l'account in Impostazioni."
+
+msgid "SIM"
+msgstr "SIM"
+
+msgid "Search"
+msgstr "Cerca"
+
+msgid "Search Conversations"
+msgstr "Cerca nelle conversazioni"
+
+msgid "Send (Enter)"
+msgstr "Invia (Invio)"
+
+msgid "Send a File"
+msgstr "Invia un file"
+
+msgid "Send a File…"
+msgstr "Invia un file…"
+
+msgid "Sending"
+msgstr "Invio in corso"
+
+#, c-format
+msgid "Sending %d file…"
+msgid_plural "Sending %d files…"
+msgstr[0] "Invio di %d file…"
+msgstr[1] "Invio di %d file…"
+
+msgid "Service"
+msgstr "Servizio"
+
+msgid "Settings"
+msgstr "Impostazioni"
+
+msgid "Start a new conversation"
+msgstr "Inizia una nuova conversazione"
+
+msgid "Teams chats need your permission"
+msgstr "Le chat di Teams richiedono il tuo permesso"
+
+#, c-format
+msgid "Teams chats only accept images here: %s"
+msgstr "Le chat di Teams qui accettano solo immagini: %s"
+
+msgid "The server did not create the conversation"
+msgstr "Il server non ha creato la conversazione"
+
+msgid "The server sent no message back"
+msgstr "Il server non ha restituito alcun messaggio"
+
+#, c-format
+msgid "The service answered HTTP %u"
+msgstr "Il servizio ha risposto HTTP %u"
+
+msgid "There are no unread conversations."
+msgstr "Non ci sono conversazioni non lette."
+
+msgid "This group is not known"
+msgstr "Questo gruppo non è noto"
+
+msgid "This integration is not known"
+msgstr "Questa integrazione non è nota"
+
+msgid "This message was deleted"
+msgstr "Questo messaggio è stato eliminato"
+
+msgid "Today"
+msgstr "Oggi"
+
+msgid "Try Again"
+msgstr "Riprova"
+
+#, c-format
+msgid "Type a name to find people on %s."
+msgstr "Scrivi un nome per trovare persone su %s."
+
+msgid "Unpin"
+msgstr "Non fissare più"
+
+msgid "Unread"
+msgstr "Da leggere"
+
+#, c-format
+msgid "Upload failed (HTTP %u)"
+msgstr "Caricamento non riuscito (HTTP %u)"
+
+msgid "View"
+msgstr "Visualizza"
+
+msgid "Write To"
+msgstr "Scrivi a"
+
+#, c-format
+msgid "Write to %s"
+msgstr "Scrivi a %s"
+
+msgid "Yesterday"
+msgstr "Ieri"
+
+msgid "You"
+msgstr "Tu"
+
+msgid "edited"
+msgstr "modificato"
+
+msgid "yourself"
+msgstr "te stesso"
